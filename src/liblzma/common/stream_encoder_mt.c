@@ -366,6 +366,9 @@ worker_start(void *thr_ptr)
 		if (state <= THR_FINISH)
 			state = worker_encode(thr, state);
 
+		assert(state != THR_IDLE);
+		assert(state != THR_RUN);
+
 		if (state == THR_EXIT)
 			break;
 
@@ -599,6 +602,8 @@ stream_encode_in(lzma_stream_coder *coder, const lzma_allocator *allocator,
 				ret = coder->thread_error;
 			}
 
+			assert(ret != LZMA_OK);
+			assert(ret != LZMA_STREAM_END);
 			return ret;
 		}
 

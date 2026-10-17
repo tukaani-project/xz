@@ -351,24 +351,14 @@ worker_start(void *thr_ptr)
 	while (true) {
 		// Wait for work.
 		mythread_sync(thr->mutex) {
-			while (true) {
-				// The thread is already idle so if we are
-				// requested to stop, just set the state.
-				if (thr->state == THR_STOP) {
-					thr->state = THR_IDLE;
-					mythread_cond_signal(&thr->cond);
-				}
-
-				state = thr->state;
-				if (state != THR_IDLE)
-					break;
-
+			// NOTE: On THR_STOP, we need to return this
+			// worker to the stack of free threads; we
+			// cannot just set state = THR_IDLE here.
+			while (thr->state == THR_IDLE)
 				mythread_cond_wait(&thr->cond, &thr->mutex);
-			}
-		}
 
-		assert(state != THR_IDLE);
-		assert(state != THR_STOP);
+			state = thr->state;
+		}
 
 		if (state <= THR_FINISH)
 			state = worker_encode(thr, state);
@@ -423,8 +413,13 @@ threads_stop(lzma_stream_coder *coder, bool wait_for_threads)
 	// Tell the threads to stop.
 	for (uint32_t i = 0; i < coder->threads_initialized; ++i) {
 		mythread_sync(coder->threads[i].mutex) {
-			coder->threads[i].state = THR_STOP;
-			mythread_cond_signal(&coder->threads[i].cond);
+			// Only set THR_STOP if the thread isn't idle because
+			// only non-idle threads need to be returned to the
+			// stack of free threads (coder->threads_free).
+			if (coder->threads[i].state != THR_IDLE) {
+				coder->threads[i].state = THR_STOP;
+				mythread_cond_signal(&coder->threads[i].cond);
+			}
 		}
 	}
 

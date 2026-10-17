@@ -1092,6 +1092,7 @@ stream_encoder_mt_init(lzma_next_coder *next, const lzma_allocator *allocator,
 		next->get_progress = &get_progress;
 		next->update = &stream_encoder_mt_update;
 
+		coder->block_size = 0;
 		coder->filters[0].id = LZMA_VLI_UNKNOWN;
 		coder->filters_cache[0].id = LZMA_VLI_UNKNOWN;
 		coder->index_encoder = LZMA_NEXT_CODER_INIT;
@@ -1102,6 +1103,9 @@ stream_encoder_mt_init(lzma_next_coder *next, const lzma_allocator *allocator,
 		coder->threads_initialized = 0;
 	}
 
+	// Remember the old block size.
+	const size_t old_block_size = coder->block_size;
+
 	// Basic initializations
 	coder->sequence = SEQ_STREAM_HEADER;
 	coder->block_size = (size_t)(block_size);
@@ -1110,8 +1114,15 @@ stream_encoder_mt_init(lzma_next_coder *next, const lzma_allocator *allocator,
 	coder->thr = NULL;
 
 	// Allocate the thread-specific base structures.
+	// If the block size or the number of threads has changed,
+	// don't reuse the old threads:
+	//   - The size of worker_thread.in depends on coder->block_size.
+	//     See initialize_new_thread().
+	//   - coder->threads is allocated below. Its size depends on
+	//     options->threads.
 	assert(options->threads > 0);
-	if (coder->threads_max != options->threads) {
+	if (old_block_size != coder->block_size
+			|| coder->threads_max != options->threads) {
 		threads_end(coder, allocator);
 
 		coder->threads = NULL;

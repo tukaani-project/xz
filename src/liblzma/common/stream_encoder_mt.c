@@ -178,6 +178,9 @@ struct lzma_stream_coder_s {
 	/// are created only when actually needed.
 	worker_thread *threads_free;
 
+	/// Number of threads in threads_free.
+	uint32_t threads_free_count;
+
 	/// The most recent worker thread to which the main thread writes
 	/// the new input from the application.
 	worker_thread *thr;
@@ -385,13 +388,11 @@ worker_start(void *thr_ptr)
 			break;
 
 		// Mark the thread as idle unless the main thread has
-		// told us to exit. Signal is needed for the case
-		// where the main thread is waiting for the threads to stop.
+		// told us to exit. This is the only place where
+		// a worker thread modifies thr->state.
 		mythread_sync(thr->mutex) {
-			if (thr->state != THR_EXIT) {
+			if (thr->state != THR_EXIT)
 				thr->state = THR_IDLE;
-				mythread_cond_signal(&thr->cond);
-			}
 		}
 
 		mythread_sync(thr->coder->mutex) {
@@ -412,6 +413,7 @@ worker_start(void *thr_ptr)
 			// Return this thread to the stack of free threads.
 			thr->next = thr->coder->threads_free;
 			thr->coder->threads_free = thr;
+			thr->coder->threads_free_count++;
 
 			mythread_cond_signal(&thr->coder->cond);
 		}
@@ -449,13 +451,10 @@ threads_stop(lzma_stream_coder *coder, bool wait_for_threads)
 	if (!wait_for_threads)
 		return;
 
-	// Wait for the threads to settle in the idle state.
-	for (uint32_t i = 0; i < coder->threads_initialized; ++i) {
-		mythread_sync(coder->threads[i].mutex) {
-			while (coder->threads[i].state != THR_IDLE)
-				mythread_cond_wait(&coder->threads[i].cond,
-						&coder->threads[i].mutex);
-		}
+	// Wait until all threads are in the stack of free threads.
+	mythread_sync(coder->mutex) {
+		while (coder->threads_free_count < coder->threads_initialized)
+			mythread_cond_wait(&coder->cond, &coder->mutex);
 	}
 
 	return;
@@ -555,6 +554,7 @@ get_thread(lzma_stream_coder *coder, const lzma_allocator *allocator)
 		if (coder->threads_free != NULL) {
 			coder->thr = coder->threads_free;
 			coder->threads_free = coder->threads_free->next;
+			coder->threads_free_count--;
 		}
 	}
 
@@ -1119,6 +1119,7 @@ stream_encoder_mt_init(lzma_next_coder *next, const lzma_allocator *allocator,
 
 		coder->threads_initialized = 0;
 		coder->threads_free = NULL;
+		coder->threads_free_count = 0;
 
 		coder->threads = lzma_alloc(
 				options->threads * sizeof(worker_thread),

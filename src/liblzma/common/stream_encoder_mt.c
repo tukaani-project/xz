@@ -1097,7 +1097,11 @@ stream_encoder_mt_init(lzma_next_coder *next, const lzma_allocator *allocator,
 		coder->threads_initialized = 0;
 	}
 
-	// Allocate the thread-specific base structures.
+	// Allocate or reuse the thread-specific structures.
+	//
+	// NOTE: This must be done before all other (re)initializations
+	// because active worker threads access *coder.
+	//
 	// If the block size or the number of threads has changed,
 	// don't reuse the old threads:
 	//   - The size of worker_thread.in depends on coder->block_size.

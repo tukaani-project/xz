@@ -1102,16 +1102,6 @@ stream_encoder_mt_init(lzma_next_coder *next, const lzma_allocator *allocator,
 		coder->threads_initialized = 0;
 	}
 
-	// Remember the old block size.
-	const size_t old_block_size = coder->block_size;
-
-	// Basic initializations
-	coder->sequence = SEQ_STREAM_HEADER;
-	coder->block_size = (size_t)(block_size);
-	coder->outbuf_alloc_size = (size_t)(outbuf_size_max);
-	coder->thread_error = LZMA_OK;
-	coder->thr = NULL;
-
 	// Allocate the thread-specific base structures.
 	// If the block size or the number of threads has changed,
 	// don't reuse the old threads:
@@ -1120,7 +1110,7 @@ stream_encoder_mt_init(lzma_next_coder *next, const lzma_allocator *allocator,
 	//   - coder->threads is allocated below. Its size depends on
 	//     options->threads.
 	assert(options->threads > 0);
-	if (old_block_size != coder->block_size
+	if (coder->block_size != (size_t)(block_size)
 			|| coder->threads_max != options->threads) {
 		threads_end(coder, allocator);
 
@@ -1143,6 +1133,15 @@ stream_encoder_mt_init(lzma_next_coder *next, const lzma_allocator *allocator,
 		// threads to stop and wait until they have stopped.
 		threads_stop(coder, true);
 	}
+
+	// Basic initializations. These are done only after the old
+	// worker threads have stopped or exited because the workers
+	// read coder->block_size and write coder->thread_error.
+	coder->sequence = SEQ_STREAM_HEADER;
+	coder->block_size = (size_t)(block_size);
+	coder->outbuf_alloc_size = (size_t)(outbuf_size_max);
+	coder->thread_error = LZMA_OK;
+	coder->thr = NULL;
 
 	// Output queue
 	return_if_error(lzma_outq_init(&coder->outq, allocator,

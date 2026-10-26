@@ -39,8 +39,22 @@ x86_code(void *simple_ptr, uint32_t now_pos, bool is_encoder,
 
 	size_t i;
 	for (i = 0; i < size; ++i) {
+#ifdef HAVE_SMALL
 		if ((buffer[i] & 0xFE) != 0xE8)
 			continue;
+#else
+		while ((buffer[i] & 0xFE) != 0xE8
+				&& (buffer[++i] & 0xFE) != 0xE8
+				&& (buffer[++i] & 0xFE) != 0xE8
+				&& (buffer[++i] & 0xFE) != 0xE8
+				&& (buffer[++i] & 0xFE) != 0xE8
+				&& ++i < size) ;
+
+		if (i >= size) {
+			i = size;
+			break;
+		}
+#endif
 
 		prev_pos = i - prev_pos;
 		prev_mask = prev_pos > 3 ? 0 : prev_mask >> prev_pos;

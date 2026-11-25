@@ -197,6 +197,22 @@ auto_decoder_init(lzma_next_coder *next, const lzma_allocator *allocator,
 		coder->next = LZMA_NEXT_CODER_INIT;
 	}
 
+	// On reinitialization, free the cached memory if its memory usage
+	// exceeds the new memlimit.
+	if (coder->next.memconfig != NULL) {
+		uint64_t memusage;
+		uint64_t old_memlimit; // Will be ignored.
+		const lzma_ret ret = coder->next.memconfig(coder->next.coder,
+				&memusage, &old_memlimit, 0);
+		if (ret != LZMA_OK) {
+			assert(0);
+			return LZMA_PROG_ERROR;
+		}
+
+		if (memusage > memlimit)
+			lzma_next_end(&coder->next, allocator);
+	}
+
 	coder->memlimit = my_max(1, memlimit);
 	coder->flags = flags;
 	coder->sequence = SEQ_INIT;

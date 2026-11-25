@@ -394,6 +394,13 @@ lzma_lzip_decoder_init(
 		coder->memusage = LZMA_MEMUSAGE_BASE;
 	}
 
+	// On reinitialization, free the cached memory if its memory usage
+	// exceeds the new memlimit.
+	if (coder->memusage > memlimit) {
+		lzma_next_end(&coder->lzma_decoder, allocator);
+		coder->memusage = LZMA_MEMUSAGE_BASE;
+	}
+
 	coder->sequence = SEQ_ID_STRING;
 	coder->memlimit = my_max(1, memlimit);
 	coder->tell_any_check = (flags & LZMA_TELL_ANY_CHECK) != 0;

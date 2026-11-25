@@ -1946,10 +1946,15 @@ stream_decoder_mt_init(lzma_next_coder *next, const lzma_allocator *allocator,
 	// file could allocate a lot, the next files could use fewer
 	// threads and some of the allocations from the first file would not
 	// get freed unless memlimit_threading forces us to clear caches).
-	//
-	// NOTE: The direct mode decoder isn't freed here if one exists.
-	// It will be reused or freed as needed in the main loop.
 	threads_end(coder, allocator);
+
+	// Free the direct mode decoder only if its memory usage exceeds
+	// the new memory usage limit. Otherwise it will be reused or freed
+	// as needed in the main loop.
+	if (coder->mem_direct_mode > options->memlimit_stop) {
+		lzma_next_end(&coder->block_decoder, allocator);
+		coder->mem_direct_mode = 0;
+	}
 
 	// All memusage counters start at 0 (including mem_direct_mode).
 	// The little extra that is needed for the structs in this file

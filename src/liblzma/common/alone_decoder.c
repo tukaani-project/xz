@@ -228,6 +228,13 @@ lzma_alone_decoder_init(lzma_next_coder *next, const lzma_allocator *allocator,
 		coder->memusage = LZMA_MEMUSAGE_BASE;
 	}
 
+	// On reinitialization, free the cached memory if its memory usage
+	// exceeds the new memlimit.
+	if (coder->memusage > memlimit) {
+		lzma_next_end(&coder->next, allocator);
+		coder->memusage = LZMA_MEMUSAGE_BASE;
+	}
+
 	coder->sequence = SEQ_PROPERTIES;
 	coder->picky = picky;
 	coder->pos = 0;

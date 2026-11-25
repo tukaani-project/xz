@@ -140,19 +140,32 @@ auto_decoder_memconfig(void *coder_ptr, uint64_t *memusage,
 	lzma_ret ret;
 
 	if (coder->next.memconfig != NULL) {
+		// In SEQ_INIT, if coder->next contains a coder, it is
+		// the cached coder from previous initialization.
+		//
+		//   - It may have used a different memlimit that what is
+		//     currently active.
+		//
+		//   - We can set the new limit even in SEQ_INIT because
+		//     we don't want to accept a limit that is below the
+		//     memusage of the cached coder.
+		uint64_t next_old_memlimit;
 		ret = coder->next.memconfig(coder->next.coder,
-				memusage, old_memlimit, new_memlimit);
-		assert(*old_memlimit == coder->memlimit);
+				memusage, &next_old_memlimit, new_memlimit);
+
+		assert(coder->sequence == SEQ_INIT
+				|| next_old_memlimit == coder->memlimit);
 	} else {
 		// No coder is configured yet. Use the base value as
 		// the current memory usage.
 		*memusage = LZMA_MEMUSAGE_BASE;
-		*old_memlimit = coder->memlimit;
 
 		ret = LZMA_OK;
 		if (new_memlimit != 0 && new_memlimit < *memusage)
 			ret = LZMA_MEMLIMIT_ERROR;
 	}
+
+	*old_memlimit = coder->memlimit;
 
 	if (ret == LZMA_OK && new_memlimit != 0)
 		coder->memlimit = new_memlimit;

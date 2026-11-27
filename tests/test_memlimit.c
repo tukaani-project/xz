@@ -16,6 +16,10 @@
 #define MEMLIMIT_TOO_LOW 1234U
 #define MEMLIMIT_HIGH_ENOUGH (2U << 20)
 
+// LZMA_MEMUSAGE_BASE is 32 KiB in src/liblzma/common/common.h.
+// This limit is higher than the base but still too low.
+#define MEMLIMIT_ABOVE_BASE 50000
+
 
 static uint8_t *in;
 static size_t in_size;
@@ -88,6 +92,29 @@ test_memlimit_stream_decoder_mt(void)
 			LZMA_MEMLIMIT_ERROR);
 	assert_lzma_ret(lzma_memlimit_set(&strm, MEMLIMIT_HIGH_ENOUGH),
 			LZMA_OK);
+
+	assert_lzma_ret(lzma_code(&strm, LZMA_FINISH), LZMA_STREAM_END);
+	lzma_end(&strm);
+
+	// Test that lzma_memusage() and lzma_memlimit_set() account for the
+	// next Block's filter chain memory usage. This fails before the commit
+	// "liblzma: mt dec: Fix lzma_memusage() after LZMA_MEMLIMIT_ERROR".
+	mt.memlimit_stop = MEMLIMIT_ABOVE_BASE;
+	assert_lzma_ret(lzma_stream_decoder_mt(&strm, &mt), LZMA_OK);
+
+	strm.next_in = in;
+	strm.avail_in = in_size;
+	strm.next_out = out;
+	strm.avail_out = sizeof(out);
+
+	assert_lzma_ret(lzma_code(&strm, LZMA_FINISH), LZMA_MEMLIMIT_ERROR);
+
+	const uint64_t memusage = lzma_memusage(&strm);
+	assert_uint(memusage, >, MEMLIMIT_ABOVE_BASE);
+	assert_uint_eq(lzma_memlimit_get(&strm), MEMLIMIT_ABOVE_BASE);
+	assert_lzma_ret(lzma_memlimit_set(&strm, memusage - 1),
+			LZMA_MEMLIMIT_ERROR);
+	assert_lzma_ret(lzma_memlimit_set(&strm, memusage), LZMA_OK);
 
 	assert_lzma_ret(lzma_code(&strm, LZMA_FINISH), LZMA_STREAM_END);
 	lzma_end(&strm);

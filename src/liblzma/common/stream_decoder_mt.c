@@ -1920,6 +1920,9 @@ stream_decoder_mt_init(lzma_next_coder *next, const lzma_allocator *allocator,
 {
 	struct lzma_stream_coder *coder;
 
+	if (options == NULL)
+		return LZMA_PROG_ERROR;
+
 	if (options->threads == 0 || options->threads > LZMA_THREADS_MAX)
 		return LZMA_OPTIONS_ERROR;
 

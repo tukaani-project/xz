@@ -1860,6 +1860,14 @@ stream_decoder_mt_memconfig(void *coder_ptr, uint64_t *memusage,
 				+ coder->outq.mem_allocated;
 	}
 
+	// If decoding stopped in SEQ_BLOCK_INIT because mem_next_filters
+	// exceeded memlimit_stop, report at least mem_next_filters so that
+	// lzma_memusage() returns the required memory and lzma_memlimit_set()
+	// rejects limits that are still too low.
+	if (coder->sequence == SEQ_BLOCK_INIT
+			&& *memusage < coder->mem_next_filters)
+		*memusage = coder->mem_next_filters;
+
 	// If no filter chains are allocated, *memusage may be zero.
 	// Always return at least LZMA_MEMUSAGE_BASE.
 	if (*memusage < LZMA_MEMUSAGE_BASE)

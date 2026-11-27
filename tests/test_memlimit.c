@@ -70,6 +70,8 @@ test_memlimit_stream_decoder_mt(void)
 	assert_skip("Decoder support disabled");
 #else
 	lzma_stream strm = LZMA_STREAM_INIT;
+	assert_lzma_ret(lzma_stream_decoder_mt(&strm, NULL), LZMA_PROG_ERROR);
+
 	lzma_mt mt = {
 		.flags = 0,
 		.threads = 1,

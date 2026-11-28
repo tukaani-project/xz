@@ -1919,8 +1919,6 @@ stream_decoder_mt_init(lzma_next_coder *next, const lzma_allocator *allocator,
 		if (coder == NULL)
 			return LZMA_MEM_ERROR;
 
-		next->coder = coder;
-
 		if (mythread_mutex_init(&coder->mutex)) {
 			lzma_free(coder, allocator);
 			return LZMA_MEM_ERROR;
@@ -1932,6 +1930,7 @@ stream_decoder_mt_init(lzma_next_coder *next, const lzma_allocator *allocator,
 			return LZMA_MEM_ERROR;
 		}
 
+		next->coder = coder;
 		next->code = &stream_decode_mt;
 		next->end = &stream_decoder_mt_end;
 		next->get_check = &stream_decoder_mt_get_check;

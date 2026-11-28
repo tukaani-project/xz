@@ -1591,6 +1591,12 @@ stream_decode_mt(void *coder_ptr, const lzma_allocator *allocator,
 		// array.
 		threads_end(coder, allocator);
 
+		// Make the memory usage visible to _memconfig().
+		// Do this before initializing the Block decoder: if
+		// the initialization fails, we want lzma_memusage()
+		// to report what the memory usage would have been.
+		coder->mem_direct_mode = coder->mem_next_filters;
+
 		// Initialize the Block decoder.
 		const lzma_ret ret = lzma_block_decoder_init(
 				&coder->block_decoder, allocator,
@@ -1604,9 +1610,6 @@ stream_decode_mt(void *coder_ptr, const lzma_allocator *allocator,
 		// Check if Block decoder initialization succeeded.
 		if (ret != LZMA_OK)
 			return ret;
-
-		// Make the memory usage visible to _memconfig().
-		coder->mem_direct_mode = coder->mem_next_filters;
 
 		coder->sequence = SEQ_BLOCK_DIRECT_RUN;
 		FALLTHROUGH;

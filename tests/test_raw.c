@@ -28,6 +28,9 @@ static uint8_t decoded[16];
 static void
 test_preset_dict(void)
 {
+#if !defined(HAVE_ENCODERS) || !defined(HAVE_DECODERS)
+	assert_skip("Encoder or decoder support disabled");
+#else
 	lzma_options_lzma opt_lzma2;
 	assert_false(lzma_lzma_preset(&opt_lzma2, 4));
 
@@ -66,6 +69,7 @@ test_preset_dict(void)
 	assert_lzma_ret(lzma_raw_buffer_decode(filters, NULL,
 			encoded, &in_pos, enc_size,
 			decoded, &dec_size, sizeof(decoded)), LZMA_DATA_ERROR);
+#endif
 }
 
 

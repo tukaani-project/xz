@@ -93,6 +93,23 @@ test_buf_error(void)
 }
 
 
+static void
+test_easy_encoder_memusage(void)
+{
+#ifndef HAVE_DECODERS
+	assert_skip("Decoder support is disabled");
+#else
+	// Invalid preset. This fails with liblzma <= 5.8.4.
+	assert_uint_eq(lzma_easy_decoder_memusage(7777), UINT64_MAX);
+
+	uint64_t memusage = lzma_easy_decoder_memusage(
+			6 | LZMA_PRESET_EXTREME);
+	assert_uint(memusage, >, UINT64_C(8) << 20);
+	assert_uint(memusage, <, UINT64_C(10) << 20);
+#endif
+}
+
+
 extern int
 main(int argc, char **argv)
 {
@@ -104,6 +121,7 @@ main(int argc, char **argv)
 	tuktest_run(test_success);
 	tuktest_run(test_data_error);
 	tuktest_run(test_buf_error);
+	tuktest_run(test_easy_encoder_memusage);
 
 	return tuktest_end();
 }

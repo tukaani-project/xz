@@ -12,14 +12,6 @@
 #include "tests.h"
 
 
-static const uint8_t preset_dict[] = { 1, 2, 3, 4, 1, 2, 3, 4 };
-
-static uint8_t in[16] = { 1, 2, 3, 4,  1, 2, 3, 4,
-			  9, 0, 0, 0,  0, 0, 0, 0 };
-static uint8_t encoded[128];
-static uint8_t decoded[16];
-
-
 // Before the commit
 // "liblzma: Silence Valgrind and -fsanitize=memory with a preset dictionary":
 // This can fail with -fsanitize=memory or with Valgrind due to the use of
@@ -31,6 +23,13 @@ test_preset_dict(void)
 #if !defined(HAVE_ENCODERS) || !defined(HAVE_DECODERS)
 	assert_skip("Encoder or decoder support disabled");
 #else
+	static const uint8_t preset_dict[] = { 1, 2, 3, 4, 1, 2, 3, 4 };
+
+	static const uint8_t in[16] = { 1, 2, 3, 4,  1, 2, 3, 4,
+					9, 0, 0, 0,  0, 0, 0, 0 };
+	uint8_t encoded[128];
+	uint8_t decoded[16];
+
 	lzma_options_lzma opt_lzma2;
 	assert_false(lzma_lzma_preset(&opt_lzma2, 4));
 

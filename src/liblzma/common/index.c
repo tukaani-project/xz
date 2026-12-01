@@ -864,9 +864,19 @@ lzma_index_cat(lzma_index *restrict dest, lzma_index *restrict src,
 		return LZMA_DATA_ERROR;
 
 	const lzma_vli dest_file_size = lzma_index_file_size(dest);
+	if (dest_file_size == LZMA_VLI_UNKNOWN) {
+		assert(0);
+		return LZMA_PROG_ERROR;
+	}
+
+	const lzma_vli src_file_size = lzma_index_file_size(src);
+	if (src_file_size == LZMA_VLI_UNKNOWN) {
+		assert(0);
+		return LZMA_PROG_ERROR;
+	}
 
 	// Check that we don't exceed the file size limits.
-	if (dest_file_size + lzma_index_file_size(src) > LZMA_VLI_MAX
+	if (dest_file_size + src_file_size > LZMA_VLI_MAX
 			|| dest->uncompressed_size + src->uncompressed_size
 				> LZMA_VLI_MAX)
 		return LZMA_DATA_ERROR;

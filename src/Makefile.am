@@ -20,6 +20,8 @@ EXTRA_DIST = \
 	common/my_landlock.h \
 	common/mythread.h \
 	common/sysdefs.h \
+	common/tuklib_cgroup.c \
+	common/tuklib_cgroup.h \
 	common/tuklib_common.h \
 	common/tuklib_config.h \
 	common/tuklib_cpucores.c \

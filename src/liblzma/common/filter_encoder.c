@@ -276,6 +276,9 @@ lzma_mt_block_size(const lzma_filter *filters)
 	uint64_t max = 0;
 
 	for (size_t i = 0; filters[i].id != LZMA_VLI_UNKNOWN; ++i) {
+		if (i == LZMA_FILTERS_MAX)
+			return UINT64_MAX;
+
 		const lzma_filter_encoder *const fe
 				= encoder_find(filters[i].id);
 		if (fe == NULL)

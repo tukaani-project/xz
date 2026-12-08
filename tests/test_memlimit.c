@@ -185,6 +185,94 @@ test_memlimit_auto_decoder(void)
 }
 
 
+static void
+test_memlimit_reinit_after_error(void)
+{
+#ifndef HAVE_DECODERS
+	assert_skip("Decoder support disabled");
+#else
+	lzma_stream strm = LZMA_STREAM_INIT;
+
+	// 1. lzma_stream_decoder(): rejected memusage must not persist after
+	// reinitialization with a higher memlimit.
+	assert_lzma_ret(lzma_stream_decoder(&strm, MEMLIMIT_TOO_LOW, 0),
+			LZMA_OK);
+	strm.next_in = in;
+	strm.avail_in = in_size;
+	strm.next_out = out;
+	strm.avail_out = sizeof(out);
+	assert_lzma_ret(lzma_code(&strm, LZMA_FINISH), LZMA_MEMLIMIT_ERROR);
+	const uint64_t xz_needed = lzma_memusage(&strm);
+	assert_uint(xz_needed, >, MEMLIMIT_ABOVE_BASE);
+
+	assert_lzma_ret(lzma_stream_decoder(&strm, MEMLIMIT_HIGH_ENOUGH, 0),
+			LZMA_OK);
+	assert_uint(lzma_memusage(&strm), <=, MEMLIMIT_ABOVE_BASE);
+	assert_lzma_ret(lzma_memlimit_set(&strm, MEMLIMIT_ABOVE_BASE),
+			LZMA_OK);
+	lzma_end(&strm);
+
+	// 2. lzma_alone_decoder(): same invariant after LZMA_MEMLIMIT_ERROR.
+	size_t alone_size;
+	uint8_t *alone_buf = tuktest_file_from_srcdir(
+			"files/good-unknown_size-with_eopm.lzma", &alone_size);
+	assert_lzma_ret(lzma_alone_decoder(&strm, MEMLIMIT_TOO_LOW), LZMA_OK);
+	strm.next_in = alone_buf;
+	strm.avail_in = alone_size;
+	strm.next_out = out;
+	strm.avail_out = sizeof(out);
+	assert_lzma_ret(lzma_code(&strm, LZMA_FINISH), LZMA_MEMLIMIT_ERROR);
+	assert_uint(lzma_memusage(&strm), >, MEMLIMIT_ABOVE_BASE);
+
+	assert_lzma_ret(lzma_alone_decoder(&strm, MEMLIMIT_HIGH_ENOUGH),
+			LZMA_OK);
+	assert_uint(lzma_memusage(&strm), <=, MEMLIMIT_ABOVE_BASE);
+	assert_lzma_ret(lzma_memlimit_set(&strm, MEMLIMIT_ABOVE_BASE),
+			LZMA_OK);
+	lzma_end(&strm);
+
+#ifdef HAVE_LZIP_DECODER
+	// 3. lzma_lzip_decoder(): same invariant after LZMA_MEMLIMIT_ERROR.
+	size_t lzip_size;
+	uint8_t *lzip_buf = tuktest_file_from_srcdir(
+			"files/good-1-v1.lz", &lzip_size);
+	assert_lzma_ret(lzma_lzip_decoder(&strm, MEMLIMIT_TOO_LOW, 0),
+			LZMA_OK);
+	strm.next_in = lzip_buf;
+	strm.avail_in = lzip_size;
+	strm.next_out = out;
+	strm.avail_out = sizeof(out);
+	assert_lzma_ret(lzma_code(&strm, LZMA_FINISH), LZMA_MEMLIMIT_ERROR);
+	assert_uint(lzma_memusage(&strm), >, MEMLIMIT_ABOVE_BASE);
+
+	assert_lzma_ret(lzma_lzip_decoder(&strm, MEMLIMIT_HIGH_ENOUGH, 0),
+			LZMA_OK);
+	assert_uint(lzma_memusage(&strm), <=, MEMLIMIT_ABOVE_BASE);
+	assert_lzma_ret(lzma_memlimit_set(&strm, MEMLIMIT_ABOVE_BASE),
+			LZMA_OK);
+	lzma_end(&strm);
+#endif
+
+	// 4. lzma_auto_decoder(): same invariant after LZMA_MEMLIMIT_ERROR.
+	assert_lzma_ret(lzma_auto_decoder(&strm, MEMLIMIT_TOO_LOW, 0),
+			LZMA_OK);
+	strm.next_in = in;
+	strm.avail_in = in_size;
+	strm.next_out = out;
+	strm.avail_out = sizeof(out);
+	assert_lzma_ret(lzma_code(&strm, LZMA_FINISH), LZMA_MEMLIMIT_ERROR);
+	assert_uint(lzma_memusage(&strm), >, MEMLIMIT_ABOVE_BASE);
+
+	assert_lzma_ret(lzma_auto_decoder(&strm, MEMLIMIT_HIGH_ENOUGH, 0),
+			LZMA_OK);
+	assert_uint(lzma_memusage(&strm), <=, MEMLIMIT_ABOVE_BASE);
+	assert_lzma_ret(lzma_memlimit_set(&strm, MEMLIMIT_ABOVE_BASE),
+			LZMA_OK);
+	lzma_end(&strm);
+#endif
+}
+
+
 extern int
 main(int argc, char **argv)
 {
@@ -196,6 +284,7 @@ main(int argc, char **argv)
 	tuktest_run(test_memlimit_stream_decoder_mt);
 	tuktest_run(test_memlimit_alone_decoder);
 	tuktest_run(test_memlimit_auto_decoder);
+	tuktest_run(test_memlimit_reinit_after_error);
 
 	return tuktest_end();
 }

@@ -499,6 +499,17 @@ test_lzma_block_header_decode(void)
 			decoded_block.header_size - 4, 0));
 	assert_lzma_ret(lzma_block_header_decode(&decoded_block, NULL, out),
 			LZMA_OPTIONS_ERROR);
+
+	// Test header_size below LZMA_BLOCK_HEADER_SIZE_MIN (in[0] == 0x00
+	// decodes to 4 bytes, which must be rejected as LZMA_PROG_ERROR).
+	static const uint8_t zero_hdr[4] = { 0x00, 0x00, 0x00, 0x00 };
+	static const uint8_t flag_hdr[4] = { 0x00, 0x3C, 0x00, 0x00 };
+	decoded_block.header_size = lzma_block_header_size_decode(zero_hdr[0]);
+	assert_uint_eq(decoded_block.header_size, 4);
+	assert_lzma_ret(lzma_block_header_decode(&decoded_block, NULL,
+			zero_hdr), LZMA_PROG_ERROR);
+	assert_lzma_ret(lzma_block_header_decode(&decoded_block, NULL,
+			flag_hdr), LZMA_PROG_ERROR);
 #endif
 }
 

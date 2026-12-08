@@ -2014,6 +2014,11 @@ stream_decoder_mt_init(lzma_next_coder *next, const lzma_allocator *allocator,
 	return_if_error(lzma_outq_init(&coder->outq, allocator,
 				       coder->threads_max));
 
+	// Free cached output buffers if their memory usage exceeds the new
+	// threading memory limit (which is <= memlimit_stop).
+	if (coder->outq.mem_allocated > coder->memlimit_threading)
+		lzma_outq_clear_cache(&coder->outq, allocator);
+
 	return stream_decoder_reset(coder, allocator);
 }
 

@@ -242,6 +242,49 @@ test_memlimit_stream_decoder_mt(void)
 		assert_lzma_ret(lzma_code(&strm, LZMA_FINISH),
 				LZMA_STREAM_END);
 
+		// Exercise LZMA_FAIL_FAST SEQ_ERROR path while worker 1 is
+		// active by corrupting Block 2's Block Header CRC32.
+		lzma_stream_flags sf;
+		assert_uint(enc_size, >, 2 * LZMA_STREAM_HEADER_SIZE);
+		assert_lzma_ret(lzma_stream_footer_decode(&sf,
+				enc + enc_size - LZMA_STREAM_HEADER_SIZE),
+				LZMA_OK);
+		size_t idx_pos = enc_size - LZMA_STREAM_HEADER_SIZE
+				- (size_t)(sf.backward_size);
+		uint64_t idx_memlimit = MEMLIMIT_HIGH_ENOUGH;
+		lzma_index *enc_idx = NULL;
+		assert_lzma_ret(lzma_index_buffer_decode(&enc_idx,
+				&idx_memlimit, NULL, enc, &idx_pos, enc_size),
+				LZMA_OK);
+		lzma_index_iter iter;
+		lzma_index_iter_init(&iter, enc_idx);
+		assert_false(lzma_index_iter_next(&iter,
+				LZMA_INDEX_ITER_BLOCK));
+		assert_false(lzma_index_iter_next(&iter,
+				LZMA_INDEX_ITER_BLOCK));
+		const size_t blk2_off
+				= (size_t)(iter.block.compressed_file_offset);
+		lzma_index_end(enc_idx, NULL);
+
+		assert_uint(blk2_off, <, enc_size);
+		const uint32_t blk2_hdr_size
+				= lzma_block_header_size_decode(enc[blk2_off]);
+		assert_uint(blk2_hdr_size, >=, LZMA_BLOCK_HEADER_SIZE_MIN);
+		assert_uint(blk2_off + blk2_hdr_size, <=, enc_size);
+		enc[blk2_off + blk2_hdr_size - 1] ^= 0xFF;
+
+		dec_mt.flags = LZMA_FAIL_FAST;
+		dec_mt.memlimit_threading = 16U << 20;
+		dec_mt.memlimit_stop = 16U << 20;
+		assert_lzma_ret(lzma_stream_decoder_mt(&strm, &dec_mt),
+				LZMA_OK);
+		strm.next_in = enc;
+		strm.avail_in = enc_size;
+		strm.next_out = dec;
+		strm.avail_out = raw_size;
+		assert_lzma_ret(lzma_code(&strm, LZMA_FINISH),
+				LZMA_DATA_ERROR);
+
 		lzma_end(&strm);
 	}
 #endif

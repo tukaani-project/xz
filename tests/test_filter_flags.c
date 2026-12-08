@@ -496,6 +496,100 @@ test_lzma_filter_flags_decode(void)
 }
 
 
+static void
+test_filter_chain_bounds(void)
+{
+#if !defined(HAVE_ENCODERS) && !defined(HAVE_DECODERS)
+	assert_skip("Both encoders and decoders are disabled");
+#else
+	lzma_options_delta opt_delta = {
+		.type = LZMA_DELTA_TYPE_BYTE,
+		.dist = LZMA_DELTA_DIST_MIN,
+	};
+	lzma_options_lzma opt_lzma2;
+	assert_false(lzma_lzma_preset(&opt_lzma2, 0));
+
+	// Exact-size allocation of LZMA_FILTERS_MAX + 1 elements with no
+	// LZMA_VLI_UNKNOWN terminator so sanitizers detect any read past
+	// filters[LZMA_FILTERS_MAX].
+	lzma_filter *unterminated = malloc(
+			(LZMA_FILTERS_MAX + 1) * sizeof(lzma_filter));
+	assert_true(unterminated != NULL);
+	for (size_t i = 0; i < LZMA_FILTERS_MAX; ++i) {
+		unterminated[i].id = LZMA_FILTER_DELTA;
+		unterminated[i].options = &opt_delta;
+	}
+	unterminated[LZMA_FILTERS_MAX].id = LZMA_FILTER_LZMA2;
+	unterminated[LZMA_FILTERS_MAX].options = &opt_lzma2;
+
+	// Valid 4-filter chain (3 x Delta + LZMA2 + terminator).
+	lzma_filter valid_four[LZMA_FILTERS_MAX + 1] = {
+		{ LZMA_FILTER_DELTA, &opt_delta },
+		{ LZMA_FILTER_DELTA, &opt_delta },
+		{ LZMA_FILTER_DELTA, &opt_delta },
+		{ LZMA_FILTER_LZMA2, &opt_lzma2 },
+		{ LZMA_VLI_UNKNOWN, NULL },
+	};
+
+	// Oversized terminated 5-filter chain (4 x Delta + LZMA2 + terminator).
+	lzma_filter too_long[LZMA_FILTERS_MAX + 2] = {
+		{ LZMA_FILTER_DELTA, &opt_delta },
+		{ LZMA_FILTER_DELTA, &opt_delta },
+		{ LZMA_FILTER_DELTA, &opt_delta },
+		{ LZMA_FILTER_DELTA, &opt_delta },
+		{ LZMA_FILTER_LZMA2, &opt_lzma2 },
+		{ LZMA_VLI_UNKNOWN, NULL },
+	};
+
+#ifdef HAVE_ENCODERS
+	if (lzma_filter_encoder_is_supported(LZMA_FILTER_DELTA)
+			&& lzma_filter_encoder_is_supported(
+				LZMA_FILTER_LZMA2)) {
+		assert_uint(lzma_raw_encoder_memusage(valid_four), !=,
+				UINT64_MAX);
+		assert_uint(lzma_mt_block_size(valid_four), !=, UINT64_MAX);
+
+		assert_uint_eq(lzma_raw_encoder_memusage(unterminated),
+				UINT64_MAX);
+		assert_uint_eq(lzma_raw_encoder_memusage(too_long),
+				UINT64_MAX);
+		assert_uint_eq(lzma_mt_block_size(unterminated), UINT64_MAX);
+		assert_uint_eq(lzma_mt_block_size(too_long), UINT64_MAX);
+
+		lzma_stream strm = LZMA_STREAM_INIT;
+		assert_lzma_ret(lzma_raw_encoder(&strm, unterminated),
+				LZMA_OPTIONS_ERROR);
+		assert_lzma_ret(lzma_raw_encoder(&strm, too_long),
+				LZMA_OPTIONS_ERROR);
+		lzma_end(&strm);
+	}
+#endif
+
+#ifdef HAVE_DECODERS
+	if (lzma_filter_decoder_is_supported(LZMA_FILTER_DELTA)
+			&& lzma_filter_decoder_is_supported(
+				LZMA_FILTER_LZMA2)) {
+		assert_uint(lzma_raw_decoder_memusage(valid_four), !=,
+				UINT64_MAX);
+		assert_uint_eq(lzma_raw_decoder_memusage(unterminated),
+				UINT64_MAX);
+		assert_uint_eq(lzma_raw_decoder_memusage(too_long),
+				UINT64_MAX);
+
+		lzma_stream strm = LZMA_STREAM_INIT;
+		assert_lzma_ret(lzma_raw_decoder(&strm, unterminated),
+				LZMA_OPTIONS_ERROR);
+		assert_lzma_ret(lzma_raw_decoder(&strm, too_long),
+				LZMA_OPTIONS_ERROR);
+		lzma_end(&strm);
+	}
+#endif
+
+	free(unterminated);
+#endif
+}
+
+
 extern int
 main(int argc, char **argv)
 {
@@ -531,5 +625,6 @@ main(int argc, char **argv)
 	tuktest_run(test_lzma_filter_flags_size);
 	tuktest_run(test_lzma_filter_flags_encode);
 	tuktest_run(test_lzma_filter_flags_decode);
+	tuktest_run(test_filter_chain_bounds);
 	return tuktest_end();
 }

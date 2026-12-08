@@ -26,6 +26,37 @@ static size_t in_size;
 
 #ifdef HAVE_DECODERS
 static uint8_t out[8192];
+
+typedef struct {
+	size_t live_allocs;
+} alloc_counter;
+
+
+static void *
+counting_alloc(void *opaque, size_t nmemb, size_t size)
+{
+	alloc_counter *c = opaque;
+	if (size != 0 && nmemb > SIZE_MAX / size)
+		return NULL;
+
+	void *ptr = malloc(nmemb * size);
+	if (ptr != NULL)
+		++c->live_allocs;
+
+	return ptr;
+}
+
+
+static void
+counting_free(void *opaque, void *ptr)
+{
+	if (ptr != NULL) {
+		alloc_counter *c = opaque;
+		assert_uint(c->live_allocs, >, 0);
+		--c->live_allocs;
+		free(ptr);
+	}
+}
 #endif
 
 
@@ -273,6 +304,76 @@ test_memlimit_reinit_after_error(void)
 }
 
 
+static void
+test_memlimit_file_info_reinit(void)
+{
+#ifndef HAVE_DECODERS
+	assert_skip("Decoder support disabled");
+#else
+	alloc_counter counter = { 0 };
+	const lzma_allocator alloc = {
+		.alloc = &counting_alloc,
+		.free = &counting_free,
+		.opaque = &counter,
+	};
+
+	lzma_stream strm = LZMA_STREAM_INIT;
+	strm.allocator = &alloc;
+
+	lzma_index *idx = NULL;
+	assert_lzma_ret(lzma_file_info_decoder(&strm, &idx,
+			MEMLIMIT_TOO_LOW, in_size), LZMA_OK);
+	const size_t base_allocs = counter.live_allocs;
+
+	// Run until SEQ_INDEX_DECODE hits LZMA_MEMLIMIT_ERROR. At that point
+	// coder->index_decoder and its internal lzma_index are allocated
+	// while *dest_index is still NULL.
+	size_t pos = 0;
+	lzma_ret ret;
+	do {
+		strm.next_in = in + pos;
+		strm.avail_in = in_size - pos;
+		ret = lzma_code(&strm, LZMA_RUN);
+		if (ret == LZMA_SEEK_NEEDED) {
+			pos = (size_t)(strm.seek_pos);
+			assert_uint(pos, <, in_size);
+		}
+	} while (ret == LZMA_OK || ret == LZMA_SEEK_NEEDED);
+
+	assert_lzma_ret(ret, LZMA_MEMLIMIT_ERROR);
+	assert_true(idx == NULL);
+	assert_uint(counter.live_allocs, >, base_allocs);
+
+	// Reinitializing must immediately free coder->index_decoder and its
+	// internal partial lzma_index.
+	assert_lzma_ret(lzma_file_info_decoder(&strm, &idx,
+			MEMLIMIT_TOO_LOW, in_size), LZMA_OK);
+	assert_uint_eq(counter.live_allocs, base_allocs);
+
+	// Positive check: full file_info decode succeeds after reinit.
+	assert_lzma_ret(lzma_file_info_decoder(&strm, &idx,
+			MEMLIMIT_HIGH_ENOUGH, in_size), LZMA_OK);
+	pos = 0;
+	do {
+		strm.next_in = in + pos;
+		strm.avail_in = in_size - pos;
+		ret = lzma_code(&strm, LZMA_RUN);
+		if (ret == LZMA_SEEK_NEEDED) {
+			pos = (size_t)(strm.seek_pos);
+			assert_uint(pos, <, in_size);
+		}
+	} while (ret == LZMA_OK || ret == LZMA_SEEK_NEEDED);
+
+	assert_lzma_ret(ret, LZMA_STREAM_END);
+	assert_true(idx != NULL);
+
+	lzma_index_end(idx, &alloc);
+	lzma_end(&strm);
+	assert_uint_eq(counter.live_allocs, 0);
+#endif
+}
+
+
 extern int
 main(int argc, char **argv)
 {
@@ -285,6 +386,7 @@ main(int argc, char **argv)
 	tuktest_run(test_memlimit_alone_decoder);
 	tuktest_run(test_memlimit_auto_decoder);
 	tuktest_run(test_memlimit_reinit_after_error);
+	tuktest_run(test_memlimit_file_info_reinit);
 
 	return tuktest_end();
 }

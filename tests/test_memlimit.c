@@ -151,6 +151,100 @@ test_memlimit_stream_decoder_mt(void)
 
 	assert_lzma_ret(lzma_code(&strm, LZMA_FINISH), LZMA_STREAM_END);
 	lzma_end(&strm);
+
+#ifdef HAVE_ENCODERS
+	if (lzma_filter_encoder_is_supported(LZMA_FILTER_LZMA2)) {
+		// Reinitializing lzma_stream_decoder_mt() with a lower limit
+		// must clear cached outq buffers so lzma_memusage() stays
+		// within the new limit and lzma_memlimit_set() works on a
+		// subsequent smaller stream.
+		const size_t raw_size = 128U << 10;
+		uint8_t *raw = tuktest_malloc(raw_size);
+		for (size_t i = 0; i < raw_size; ++i)
+			raw[i] = (uint8_t)(i & 0xFF);
+
+		const size_t enc_cap = raw_size + 4096;
+		uint8_t *enc = tuktest_malloc(enc_cap);
+		size_t enc_size = 0;
+
+		lzma_options_lzma opt_lzma2;
+		assert_false(lzma_lzma_preset(&opt_lzma2, 0));
+		opt_lzma2.dict_size = LZMA_DICT_SIZE_MIN;
+		const lzma_filter enc_filters[2] = {
+			{ LZMA_FILTER_LZMA2, &opt_lzma2 },
+			{ LZMA_VLI_UNKNOWN, NULL },
+		};
+
+		lzma_mt enc_mt = {
+			.flags = 0,
+			.threads = 2,
+			.block_size = 64U << 10,
+			.timeout = 0,
+			.filters = enc_filters,
+			.check = LZMA_CHECK_CRC32,
+		};
+
+		lzma_stream enc_strm = LZMA_STREAM_INIT;
+		assert_lzma_ret(lzma_stream_encoder_mt(&enc_strm, &enc_mt),
+				LZMA_OK);
+		enc_strm.next_in = raw;
+		enc_strm.avail_in = raw_size;
+		enc_strm.next_out = enc;
+		enc_strm.avail_out = enc_cap;
+		assert_lzma_ret(lzma_code(&enc_strm, LZMA_FINISH),
+				LZMA_STREAM_END);
+		enc_size = enc_strm.total_out;
+		lzma_end(&enc_strm);
+
+		uint8_t *dec = tuktest_malloc(raw_size);
+		lzma_mt dec_mt = {
+			.flags = 0,
+			.threads = 2,
+			.timeout = 0,
+			.memlimit_threading = 16U << 20,
+			.memlimit_stop = 16U << 20,
+		};
+
+		assert_lzma_ret(lzma_stream_decoder_mt(&strm, &dec_mt),
+				LZMA_OK);
+		strm.next_in = enc;
+		strm.avail_in = enc_size;
+		strm.next_out = dec;
+		strm.avail_out = raw_size;
+		assert_lzma_ret(lzma_code(&strm, LZMA_FINISH),
+				LZMA_STREAM_END);
+		assert_uint_eq(strm.total_out, raw_size);
+		assert_array_eq(raw, dec, raw_size);
+
+		// Threaded decode cached at least one 64 KiB output buffer.
+		assert_uint(lzma_memusage(&strm), >, MEMLIMIT_ABOVE_BASE);
+
+		// Reinitialize the same stream with a lower limit.
+		dec_mt.memlimit_threading = 0;
+		dec_mt.memlimit_stop = MEMLIMIT_ABOVE_BASE;
+		assert_lzma_ret(lzma_stream_decoder_mt(&strm, &dec_mt),
+				LZMA_OK);
+		assert_uint(lzma_memusage(&strm), <=, MEMLIMIT_ABOVE_BASE);
+		assert_uint_eq(lzma_memlimit_get(&strm), MEMLIMIT_ABOVE_BASE);
+		assert_lzma_ret(lzma_memlimit_set(&strm, MEMLIMIT_ABOVE_BASE),
+				LZMA_OK);
+
+		// Decode a smaller stream after lowering the limit.
+		strm.next_in = in;
+		strm.avail_in = in_size;
+		strm.next_out = out;
+		strm.avail_out = sizeof(out);
+		assert_lzma_ret(lzma_code(&strm, LZMA_FINISH),
+				LZMA_MEMLIMIT_ERROR);
+		const uint64_t needed = lzma_memusage(&strm);
+		assert_uint(needed, >, MEMLIMIT_ABOVE_BASE);
+		assert_lzma_ret(lzma_memlimit_set(&strm, needed), LZMA_OK);
+		assert_lzma_ret(lzma_code(&strm, LZMA_FINISH),
+				LZMA_STREAM_END);
+
+		lzma_end(&strm);
+	}
+#endif
 #endif
 }
 

@@ -1608,8 +1608,10 @@ stream_decode_mt(void *coder_ptr, const lzma_allocator *allocator,
 		coder->block_options.filters = NULL;
 
 		// Check if Block decoder initialization succeeded.
-		if (ret != LZMA_OK)
+		if (ret != LZMA_OK) {
+			lzma_next_end(&coder->block_decoder, allocator);
 			return ret;
+		}
 
 		coder->sequence = SEQ_BLOCK_DIRECT_RUN;
 		FALLTHROUGH;
@@ -1964,15 +1966,8 @@ stream_decoder_mt_init(lzma_next_coder *next, const lzma_allocator *allocator,
 	// get freed unless memlimit_threading forces us to clear caches).
 	threads_end(coder, allocator);
 
-	// Free the direct mode decoder only if its memory usage exceeds
-	// the new memory usage limit. Otherwise it will be reused or freed
-	// as needed in the main loop.
-	if (coder->mem_direct_mode > options->memlimit_stop) {
-		lzma_next_end(&coder->block_decoder, allocator);
-		coder->mem_direct_mode = 0;
-	}
-
-	// All memusage counters start at 0 (including mem_direct_mode).
+	// All memusage counters start at 0 (except cached direct mode / outq
+	// checked below against the new limits).
 	// The little extra that is needed for the structs in this file
 	// get accounted well enough by the filter chain memory usage
 	// which adds LZMA_MEMUSAGE_BASE for each chain. However,
@@ -1996,6 +1991,16 @@ stream_decoder_mt_init(lzma_next_coder *next, const lzma_allocator *allocator,
 	coder->memlimit_stop = my_max(1, options->memlimit_stop);
 	if (coder->memlimit_threading > coder->memlimit_stop)
 		coder->memlimit_threading = coder->memlimit_stop;
+
+	// Free the direct mode decoder if its memory usage exceeds the new
+	// memory usage limit, or reset mem_direct_mode if a previous direct
+	// mode initialization had failed. Otherwise it will be reused or
+	// freed as needed in the main loop.
+	if (coder->block_decoder.coder == NULL
+			|| coder->mem_direct_mode > coder->memlimit_stop) {
+		lzma_next_end(&coder->block_decoder, allocator);
+		coder->mem_direct_mode = 0;
+	}
 
 	coder->tell_no_check = (options->flags & LZMA_TELL_NO_CHECK) != 0;
 	coder->tell_unsupported_check

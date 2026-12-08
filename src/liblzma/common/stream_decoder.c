@@ -42,8 +42,13 @@ typedef struct {
 	/// Memory usage limit
 	uint64_t memlimit;
 
-	/// Amount of memory actually needed (only an estimate)
+	/// Amount of memory currently allocated for the Block decoder
+	/// (only an estimate)
 	uint64_t memusage;
+
+	/// Amount of memory needed by the current Block if initialization
+	/// failed due to memlimit or allocation error (0 otherwise)
+	uint64_t memusage_needed;
 
 	/// If true, LZMA_NO_CHECK is returned if the Stream has
 	/// no integrity check.
@@ -221,11 +226,13 @@ stream_decode(void *coder_ptr, const lzma_allocator *allocator,
 			// One or more unknown Filter IDs.
 			ret = LZMA_OPTIONS_ERROR;
 		} else {
-			// Now we can set coder->memusage since we know that
-			// the filter chain is valid. We don't want
+			// Record the required memory so lzma_memusage() can
+			// report it if initialization fails due to memlimit
+			// or allocation error, without overwriting the cached
+			// decoder's actual memory usage. We don't want
 			// lzma_memusage() to return UINT64_MAX in case of
 			// invalid filter chain.
-			coder->memusage = memusage;
+			coder->memusage_needed = memusage;
 
 			if (memusage > coder->memlimit) {
 				// The chain would need too much memory.
@@ -237,6 +244,14 @@ stream_decode(void *coder_ptr, const lzma_allocator *allocator,
 						&coder->block_decoder,
 						allocator,
 						&coder->block_options);
+				if (ret == LZMA_OK) {
+					coder->memusage = memusage;
+					coder->memusage_needed = 0;
+				} else {
+					lzma_next_end(&coder->block_decoder,
+							allocator);
+					coder->memusage = LZMA_MEMUSAGE_BASE;
+				}
 			}
 		}
 
@@ -403,11 +418,11 @@ stream_decoder_memconfig(void *coder_ptr, uint64_t *memusage,
 {
 	lzma_stream_coder *coder = coder_ptr;
 
-	*memusage = coder->memusage;
+	*memusage = my_max(coder->memusage, coder->memusage_needed);
 	*old_memlimit = coder->memlimit;
 
 	if (new_memlimit != 0) {
-		if (new_memlimit < coder->memusage)
+		if (new_memlimit < *memusage)
 			return LZMA_MEMLIMIT_ERROR;
 
 		coder->memlimit = new_memlimit;
@@ -443,6 +458,8 @@ lzma_stream_decoder_init(
 		coder->index_hash = NULL;
 		coder->memusage = LZMA_MEMUSAGE_BASE;
 	}
+
+	coder->memusage_needed = 0;
 
 	// On reinitialization, free the cached memory if its memory usage
 	// exceeds the new memlimit.

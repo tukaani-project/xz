@@ -39,8 +39,13 @@ typedef struct {
 	/// Memory usage limit
 	uint64_t memlimit;
 
-	/// Amount of memory actually needed (only an estimate)
+	/// Amount of memory currently allocated for the LZMA decoder
+	/// (only an estimate)
 	uint64_t memusage;
+
+	/// Amount of memory needed by the current header if initialization
+	/// failed due to memlimit or allocation error (0 otherwise)
+	uint64_t memusage_needed;
 
 	/// Options decoded from the header needed to initialize
 	/// the LZMA decoder
@@ -130,7 +135,7 @@ alone_decode(void *coder_ptr, const lzma_allocator *allocator,
 		// Calculate the memory usage so that it is ready
 		// for SEQ_CODER_INIT. We know that lc/lp/pb are valid
 		// so we can use the _nocheck variant.
-		coder->memusage
+		coder->memusage_needed
 			= lzma_lzma_decoder_memusage_nocheck(&coder->options)
 				+ LZMA_MEMUSAGE_BASE;
 
@@ -139,7 +144,7 @@ alone_decode(void *coder_ptr, const lzma_allocator *allocator,
 		FALLTHROUGH;
 
 	case SEQ_CODER_INIT: {
-		if (coder->memusage > coder->memlimit)
+		if (coder->memusage_needed > coder->memlimit)
 			return LZMA_MEMLIMIT_ERROR;
 
 		lzma_filter_info filters[2] = {
@@ -156,9 +161,12 @@ alone_decode(void *coder_ptr, const lzma_allocator *allocator,
 				allocator, filters);
 		if (ret != LZMA_OK) {
 			lzma_next_end(&coder->next, allocator);
+			coder->memusage = LZMA_MEMUSAGE_BASE;
 			return ret;
 		}
 
+		coder->memusage = coder->memusage_needed;
+		coder->memusage_needed = 0;
 		coder->sequence = SEQ_CODE;
 		break;
 	}
@@ -193,11 +201,11 @@ alone_decoder_memconfig(void *coder_ptr, uint64_t *memusage,
 {
 	lzma_alone_coder *coder = coder_ptr;
 
-	*memusage = coder->memusage;
+	*memusage = my_max(coder->memusage, coder->memusage_needed);
 	*old_memlimit = coder->memlimit;
 
 	if (new_memlimit != 0) {
-		if (new_memlimit < coder->memusage)
+		if (new_memlimit < *memusage)
 			return LZMA_MEMLIMIT_ERROR;
 
 		coder->memlimit = new_memlimit;
@@ -227,6 +235,8 @@ lzma_alone_decoder_init(lzma_next_coder *next, const lzma_allocator *allocator,
 		coder->next = LZMA_NEXT_CODER_INIT;
 		coder->memusage = LZMA_MEMUSAGE_BASE;
 	}
+
+	coder->memusage_needed = 0;
 
 	// On reinitialization, free the cached memory if its memory usage
 	// exceeds the new memlimit.

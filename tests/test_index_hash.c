@@ -249,6 +249,16 @@ test_lzma_index_hash_decode(void)
 			index_five_records, &in_pos,
 			in_pos + 1), LZMA_STREAM_END);
 
+	// Calling lzma_index_hash_decode() or lzma_index_hash_append() again
+	// after LZMA_STREAM_END without reinitializing must return
+	// LZMA_PROG_ERROR (and not shift a 32-bit CRC by 32 bits).
+	in_pos = 0;
+	assert_lzma_ret(lzma_index_hash_decode(index_hash,
+			index_five_records, &in_pos,
+			size_five_records), LZMA_PROG_ERROR);
+	assert_lzma_ret(lzma_index_hash_append(index_hash,
+			UNPADDED_SIZE_MIN, 1), LZMA_PROG_ERROR);
+
 	// Next test if the index_hash is given an incorrect Unpadded
 	// Size. Should detect and report LZMA_DATA_ERROR
 	index_hash = lzma_index_hash_init(index_hash, NULL);

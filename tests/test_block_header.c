@@ -11,6 +11,7 @@
 ///////////////////////////////////////////////////////////////////////////////
 
 #include "tests.h"
+#include "common/index.h"
 
 
 static lzma_options_lzma opt_lzma;
@@ -514,6 +515,54 @@ test_lzma_block_header_decode(void)
 }
 
 
+static void
+test_lzma_block_compressed_size(void)
+{
+	lzma_block block = {
+		.version = 0,
+		.header_size = LZMA_BLOCK_HEADER_SIZE_MIN,
+		.check = LZMA_CHECK_CRC32,
+		.compressed_size = LZMA_VLI_UNKNOWN,
+		.uncompressed_size = LZMA_VLI_UNKNOWN,
+		.filters = NULL,
+	};
+
+	const uint32_t container_size = block.header_size
+			+ lzma_check_size(block.check);
+
+	// Valid unpadded_size sets compressed_size.
+	assert_lzma_ret(lzma_block_compressed_size(&block, 100), LZMA_OK);
+	assert_uint_eq(block.compressed_size, 100 - container_size);
+	assert_uint_eq(lzma_block_unpadded_size(&block), 100);
+
+	// Maximum valid unpadded_size (UNPADDED_SIZE_MAX) succeeds.
+	block.compressed_size = LZMA_VLI_UNKNOWN;
+	assert_lzma_ret(lzma_block_compressed_size(&block, UNPADDED_SIZE_MAX),
+			LZMA_OK);
+	assert_uint_eq(lzma_block_unpadded_size(&block), UNPADDED_SIZE_MAX);
+
+	// Values above UNPADDED_SIZE_MAX must fail with LZMA_PROG_ERROR
+	// without modifying block.compressed_size.
+	block.compressed_size = LZMA_VLI_UNKNOWN;
+	assert_lzma_ret(lzma_block_compressed_size(&block,
+			UNPADDED_SIZE_MAX + 1), LZMA_PROG_ERROR);
+	assert_uint_eq(block.compressed_size, LZMA_VLI_UNKNOWN);
+
+	assert_lzma_ret(lzma_block_compressed_size(&block, LZMA_VLI_MAX),
+			LZMA_PROG_ERROR);
+	assert_uint_eq(block.compressed_size, LZMA_VLI_UNKNOWN);
+
+	assert_lzma_ret(lzma_block_compressed_size(&block, LZMA_VLI_UNKNOWN),
+			LZMA_PROG_ERROR);
+	assert_uint_eq(block.compressed_size, LZMA_VLI_UNKNOWN);
+
+	// Values <= container_size must fail with LZMA_DATA_ERROR.
+	assert_lzma_ret(lzma_block_compressed_size(&block, container_size),
+			LZMA_DATA_ERROR);
+	assert_uint_eq(block.compressed_size, LZMA_VLI_UNKNOWN);
+}
+
+
 extern int
 main(int argc, char **argv)
 {
@@ -525,6 +574,7 @@ main(int argc, char **argv)
 	tuktest_run(test_lzma_block_header_size);
 	tuktest_run(test_lzma_block_header_encode);
 	tuktest_run(test_lzma_block_header_decode);
+	tuktest_run(test_lzma_block_compressed_size);
 
 	return tuktest_end();
 }

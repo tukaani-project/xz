@@ -42,6 +42,7 @@ struct lzma_index_hash_s {
 		SEQ_PADDING_INIT,
 		SEQ_PADDING,
 		SEQ_CRC32,
+		SEQ_END,
 	} sequence;
 
 	/// Information collected while decoding the actual Blocks.
@@ -318,7 +319,11 @@ lzma_index_hash_decode(lzma_index_hash *index_hash, const uint8_t *in,
 
 		} while (++index_hash->pos < 4);
 
+		index_hash->sequence = SEQ_END;
 		return LZMA_STREAM_END;
+
+	case SEQ_END:
+		return LZMA_PROG_ERROR;
 
 	default:
 		assert(0);

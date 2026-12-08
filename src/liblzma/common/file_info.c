@@ -816,6 +816,8 @@ lzma_file_info_decoder_init(lzma_next_coder *next,
 	coder->file_target_pos = 0;
 	coder->file_size = file_size;
 
+	lzma_next_end(&coder->index_decoder, allocator);
+
 	lzma_index_end(coder->this_index, allocator);
 	coder->this_index = NULL;
 

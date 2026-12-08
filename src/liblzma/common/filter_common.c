@@ -267,6 +267,13 @@ lzma_validate_chain(const lzma_filter *filters, size_t *count)
 
 	size_t i = 0;
 	do {
+		// There can be at most LZMA_FILTERS_MAX filters before the
+		// terminating LZMA_VLI_UNKNOWN element. Check this before
+		// accessing filters[i + 1] so we never read past an array of
+		// LZMA_FILTERS_MAX + 1 elements.
+		if (i == LZMA_FILTERS_MAX)
+			return LZMA_OPTIONS_ERROR;
+
 		size_t j;
 		for (j = 0; filters[i].id != features[j].id; ++j)
 			if (features[j].id == LZMA_VLI_UNKNOWN)
@@ -283,10 +290,10 @@ lzma_validate_chain(const lzma_filter *filters, size_t *count)
 
 	} while (filters[++i].id != LZMA_VLI_UNKNOWN);
 
-	// There must be 1-4 filters. The last filter must be usable as
-	// the last filter in the chain. A maximum of three filters are
-	// allowed to change the size of the data.
-	if (i > LZMA_FILTERS_MAX || !last_ok || changes_size_count > 3)
+	// The last filter must be usable as the last filter in the chain.
+	// A maximum of three filters are allowed to change the size of the
+	// data.
+	if (!last_ok || changes_size_count > 3)
 		return LZMA_OPTIONS_ERROR;
 
 	*count = i;

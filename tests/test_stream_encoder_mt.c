@@ -175,6 +175,42 @@ test_bug3(void)
 
 	lzma_end(&strm);
 }
+
+
+static void
+test_mt_memusage_bounds(void)
+{
+	lzma_mt mt = {
+		.flags = 0,
+		.threads = 2,
+		.block_size = 64U << 10,
+		.timeout = 0,
+		.filters = filters,
+		.check = LZMA_CHECK_CRC32,
+	};
+
+	// Positive check: normal multithreaded memusage estimate.
+	uint64_t memusage = lzma_stream_encoder_mt_memusage(&mt);
+	assert_uint(memusage, !=, UINT64_MAX);
+	assert_uint(memusage, >, mt.block_size * 3);
+
+	// 32-bit size_t boundary checks: lzma_outq_memusage() must compute
+	// in uint64_t without narrowing buf_size_max to size_t.
+	mt.threads = 1;
+	mt.block_size = UINT64_C(4) << 30;
+	memusage = lzma_stream_encoder_mt_memusage(&mt);
+	assert_uint(memusage, !=, UINT64_MAX);
+	assert_uint(memusage, >=, mt.block_size * 3);
+
+	mt.block_size = UINT32_MAX - 256;
+	memusage = lzma_stream_encoder_mt_memusage(&mt);
+	assert_uint(memusage, !=, UINT64_MAX);
+	assert_uint(memusage, >=, mt.block_size * 3);
+
+	// Excessive block_size must saturate to UINT64_MAX without overflow.
+	mt.block_size = UINT64_MAX / 2;
+	assert_uint_eq(lzma_stream_encoder_mt_memusage(&mt), UINT64_MAX);
+}
 #endif
 
 
@@ -189,6 +225,7 @@ main(int argc, char **argv)
 	tuktest_run(test_bug1);
 	tuktest_run(test_bug2);
 	tuktest_run(test_bug3);
+	tuktest_run(test_mt_memusage_bounds);
 #endif
 
 	return tuktest_end();

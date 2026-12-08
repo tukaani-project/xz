@@ -560,6 +560,29 @@ test_lzma_block_compressed_size(void)
 	assert_lzma_ret(lzma_block_compressed_size(&block, container_size),
 			LZMA_DATA_ERROR);
 	assert_uint_eq(block.compressed_size, LZMA_VLI_UNKNOWN);
+
+#ifdef HAVE_ENCODERS
+	// Encoding an empty Block with in == NULL and in_size == 0 must
+	// succeed cleanly with integrity checks enabled (including SHA-256).
+	if (lzma_filter_encoder_is_supported(LZMA_FILTER_LZMA2)) {
+		const lzma_check check = lzma_check_is_supported(
+				LZMA_CHECK_SHA256)
+				? LZMA_CHECK_SHA256 : LZMA_CHECK_CRC32;
+		lzma_block empty_block = {
+			.version = 0,
+			.check = check,
+			.compressed_size = LZMA_VLI_UNKNOWN,
+			.uncompressed_size = LZMA_VLI_UNKNOWN,
+			.filters = filters_one,
+		};
+		uint8_t enc_buf[128];
+		size_t out_pos = 0;
+		assert_lzma_ret(lzma_block_buffer_encode(&empty_block, NULL,
+				NULL, 0, enc_buf, &out_pos, sizeof(enc_buf)),
+				LZMA_OK);
+		assert_uint(out_pos, >, 0);
+	}
+#endif
 }
 
 

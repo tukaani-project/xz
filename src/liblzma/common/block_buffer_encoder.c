@@ -302,7 +302,8 @@ block_buffer_encode(lzma_block *block, const lzma_allocator *allocator,
 		// available output space here.
 		lzma_check_state check;
 		lzma_check_init(&check, block->check);
-		lzma_check_update(&check, block->check, in, in_size);
+		if (in_size > 0)
+			lzma_check_update(&check, block->check, in, in_size);
 		lzma_check_finish(&check, block->check);
 
 		memcpy(block->raw_check, check.buffer.u8, check_size);

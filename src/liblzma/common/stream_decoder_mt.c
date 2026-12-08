@@ -1773,6 +1773,8 @@ stream_decode_mt(void *coder_ptr, const lzma_allocator *allocator,
 			// thread, for example, unsupported Block Header.
 			if (!lzma_outq_is_empty(&coder->outq))
 				return LZMA_OK;
+		} else {
+			threads_stop(coder);
 		}
 
 		// We only get here if no errors were detected by the worker

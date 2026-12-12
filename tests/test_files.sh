@@ -148,6 +148,31 @@ if test -n "$XZ" && "$XZ" -l "$I" "$I" "$I" > /dev/null 2>&1; then
 	exit 1
 fi
 
+# Test that xz -lvv rejects Blocks whose Total Size is too small to hold
+# a Block Header and the Check field without reading uninitialized stack
+# memory (total_size == check_size) or underflowing (total_size < check_size).
+if test -n "$XZ"; then
+	for I in \
+		"$srcdir/files/bad-1-index-small-unpadded-1.xz" \
+		"$srcdir/files/bad-1-index-small-unpadded-2.xz"
+	do
+		if "$XZ" -lvv "$I" > /dev/null 2>&1; then
+			echo "Bad file succeeded with xz -lvv: $I"
+			exit 1
+		fi
+
+		ERR=`LC_ALL=C LANGUAGE=C "$XZ" -lvv "$I" 2>&1 >/dev/null`
+		case $ERR in
+			*"Compressed data is corrupt"*)
+				;;
+			*)
+				echo "Unexpected xz -lvv error for $I: $ERR"
+				exit 1
+				;;
+		esac
+	done
+fi
+
 for I in "$srcdir"/files/unsupported-*.xz
 do
 	# Test these only with xz as unsupported-check.xz will exit

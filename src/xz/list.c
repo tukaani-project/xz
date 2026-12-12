@@ -447,10 +447,17 @@ parse_block_header(file_pair *pair, const lzma_index_iter *iter,
 #	error IO_BUFFER_SIZE < LZMA_BLOCK_HEADER_SIZE_MAX
 #endif
 
+	// Check that the Block is big enough to contain at least
+	// a minimum-sized Block Header and the Check field. This
+	// avoids integer underflow and a zero-byte read into buf.
+	const uint32_t check_size = lzma_check_size(iter->stream.flags->check);
+	if (iter->block.total_size < LZMA_BLOCK_HEADER_SIZE_MIN + check_size)
+		goto data_error;
+
 	// Get the whole Block Header with one read, but don't read past
 	// the end of the Block (or even its Check field).
-	const uint32_t size = my_min(iter->block.total_size
-				- lzma_check_size(iter->stream.flags->check),
+	const uint32_t size = (uint32_t)my_min(
+			iter->block.total_size - check_size,
 			LZMA_BLOCK_HEADER_SIZE_MAX);
 	io_buf buf;
 	if (io_pread(pair, &buf, size, iter->block.compressed_file_offset))

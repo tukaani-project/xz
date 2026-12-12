@@ -1059,7 +1059,8 @@ stream_encoder_mt_init(lzma_next_coder *next, const lzma_allocator *allocator,
 			&block_size, &outbuf_size_max));
 
 #if SIZE_MAX < UINT64_MAX
-	if (block_size > SIZE_MAX || outbuf_size_max > SIZE_MAX)
+	if (block_size > SIZE_MAX
+			|| outbuf_size_max > SIZE_MAX - sizeof(lzma_outbuf))
 		return LZMA_MEM_ERROR;
 #endif
 

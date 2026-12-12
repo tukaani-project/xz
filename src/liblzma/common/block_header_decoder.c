@@ -46,7 +46,9 @@ lzma_block_header_decode(lzma_block *block,
 
 	// Validate Block Header Size and Check type. The caller must have
 	// already set these, so it is a programming error if this test fails.
-	if (lzma_block_header_size_decode(in[0]) != block->header_size
+	if (block->header_size < LZMA_BLOCK_HEADER_SIZE_MIN
+			|| lzma_block_header_size_decode(in[0])
+				!= block->header_size
 			|| (unsigned int)(block->check) > LZMA_CHECK_ID_MAX)
 		return LZMA_PROG_ERROR;
 

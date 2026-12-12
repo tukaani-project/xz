@@ -17,7 +17,8 @@ extern LZMA_API(lzma_ret)
 lzma_block_compressed_size(lzma_block *block, lzma_vli unpadded_size)
 {
 	// Validate everything but Uncompressed Size and filters.
-	if (lzma_block_unpadded_size(block) == 0)
+	if (lzma_block_unpadded_size(block) == 0
+			|| unpadded_size > UNPADDED_SIZE_MAX)
 		return LZMA_PROG_ERROR;
 
 	const uint32_t container_size = block->header_size

@@ -33,8 +33,11 @@ lzma_outq_memusage(uint64_t buf_size_max, uint32_t threads)
 	if (threads > LZMA_THREADS_MAX || buf_size_max > limit)
 		return UINT64_MAX;
 
-	return GET_BUFS_LIMIT(threads)
-			* lzma_outq_outbuf_memusage(buf_size_max);
+	// Compute in uint64_t instead of calling lzma_outq_outbuf_memusage()
+	// which takes size_t and would truncate or overflow on 32-bit hosts
+	// when buf_size_max > SIZE_MAX - sizeof(lzma_outbuf).
+	return (uint64_t)(GET_BUFS_LIMIT(threads))
+			* (sizeof(lzma_outbuf) + buf_size_max);
 }
 
 

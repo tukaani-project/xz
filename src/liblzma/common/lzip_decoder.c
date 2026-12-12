@@ -51,8 +51,12 @@ typedef struct {
 	/// Memory usage limit
 	uint64_t memlimit;
 
-	/// Amount of memory actually needed
+	/// Amount of memory currently allocated for the LZMA decoder
 	uint64_t memusage;
+
+	/// Amount of memory needed by the current member if initialization
+	/// failed due to memlimit or allocation error (0 otherwise)
+	uint64_t memusage_needed;
 
 	/// If true, LZMA_GET_CHECK is returned after decoding the header
 	/// fields. As all files use CRC32 this is redundant but it's
@@ -212,7 +216,7 @@ lzip_decode(void *coder_ptr, const lzma_allocator *allocator,
 		coder->options.pb = LZIP_PB;
 
 		// Calculate the memory usage.
-		coder->memusage
+		coder->memusage_needed
 			= lzma_lzma_decoder_memusage_nocheck(&coder->options)
 				+ LZMA_MEMUSAGE_BASE;
 
@@ -224,7 +228,7 @@ lzip_decode(void *coder_ptr, const lzma_allocator *allocator,
 	}
 
 	case SEQ_CODER_INIT: {
-		if (coder->memusage > coder->memlimit)
+		if (coder->memusage_needed > coder->memlimit)
 			return LZMA_MEMLIMIT_ERROR;
 
 		const lzma_filter_info filters[2] = {
@@ -241,9 +245,12 @@ lzip_decode(void *coder_ptr, const lzma_allocator *allocator,
 				&coder->lzma_decoder, allocator, filters);
 		if (ret != LZMA_OK) {
 			lzma_next_end(&coder->lzma_decoder, allocator);
+			coder->memusage = LZMA_MEMUSAGE_BASE;
 			return ret;
 		}
 
+		coder->memusage = coder->memusage_needed;
+		coder->memusage_needed = 0;
 		coder->crc32 = 0;
 		coder->sequence = SEQ_LZMA_STREAM;
 		FALLTHROUGH;
@@ -354,11 +361,11 @@ lzip_decoder_memconfig(void *coder_ptr, uint64_t *memusage,
 {
 	lzma_lzip_coder *coder = coder_ptr;
 
-	*memusage = coder->memusage;
+	*memusage = my_max(coder->memusage, coder->memusage_needed);
 	*old_memlimit = coder->memlimit;
 
 	if (new_memlimit != 0) {
-		if (new_memlimit < coder->memusage)
+		if (new_memlimit < *memusage)
 			return LZMA_MEMLIMIT_ERROR;
 
 		coder->memlimit = new_memlimit;
@@ -393,6 +400,8 @@ lzma_lzip_decoder_init(
 		coder->lzma_decoder = LZMA_NEXT_CODER_INIT;
 		coder->memusage = LZMA_MEMUSAGE_BASE;
 	}
+
+	coder->memusage_needed = 0;
 
 	// On reinitialization, free the cached memory if its memory usage
 	// exceeds the new memlimit.

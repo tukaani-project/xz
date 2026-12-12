@@ -34,9 +34,12 @@
  * A filter chain is indicated with an array of lzma_filter structures.
  * The array is terminated with .id = LZMA_VLI_UNKNOWN. Thus, the filter
  * array must have LZMA_FILTERS_MAX + 1 elements (that is, five) to
- * be able to hold any arbitrary filter chain. This is important when
- * using lzma_block_header_decode() from block.h, because a filter array
- * that is too small would make liblzma write past the end of the array.
+ * be able to hold any arbitrary filter chain. The terminating element
+ * must be inside the allocated array. An array of only LZMA_FILTERS_MAX
+ * elements with four filters and no terminator may be read past its end.
+ *
+ * The extra element is also needed for lzma_block_header_decode() from
+ * block.h. If the array is too small, the function may write past its end.
  */
 typedef struct {
 	/**

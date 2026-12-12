@@ -198,10 +198,12 @@ auto_decoder_init(lzma_next_coder *next, const lzma_allocator *allocator,
 	}
 
 	// On reinitialization, free the cached memory if its memory usage
-	// exceeds the new memlimit.
+	// exceeds the new memlimit, or if the previous stream stopped on
+	// LZMA_MEMLIMIT_ERROR (memusage > old_memlimit) so its unallocated
+	// requirement does not linger across reinitialization.
 	if (coder->next.memconfig != NULL) {
 		uint64_t memusage;
-		uint64_t old_memlimit; // Will be ignored.
+		uint64_t old_memlimit;
 		const lzma_ret ret = coder->next.memconfig(coder->next.coder,
 				&memusage, &old_memlimit, 0);
 		if (ret != LZMA_OK) {
@@ -209,7 +211,7 @@ auto_decoder_init(lzma_next_coder *next, const lzma_allocator *allocator,
 			return LZMA_PROG_ERROR;
 		}
 
-		if (memusage > memlimit)
+		if (memusage > memlimit || memusage > old_memlimit)
 			lzma_next_end(&coder->next, allocator);
 	}
 

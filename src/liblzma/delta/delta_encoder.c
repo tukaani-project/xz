@@ -22,6 +22,20 @@ copy_and_encode(lzma_delta_coder *coder,
 {
 	const size_t distance = coder->distance;
 
+	// Only the first distance bytes need the old history. For the rest,
+	// read the preceding input directly and retain only the final history.
+	if (size > LZMA_DELTA_DIST_MAX) {
+		for (size_t i = 0; i < distance; ++i)
+			out[i] = in[i] - coder->history[
+					(distance + coder->pos - i) & 0xFF];
+		for (size_t i = distance; i < size; ++i)
+			out[i] = in[i] - in[i - distance];
+		for (size_t i = size - LZMA_DELTA_DIST_MAX; i < size; ++i)
+			coder->history[(coder->pos - i) & 0xFF] = in[i];
+		coder->pos -= (uint8_t)size;
+		return;
+	}
+
 	for (size_t i = 0; i < size; ++i) {
 		const uint8_t tmp = coder->history[
 				(distance + coder->pos) & 0xFF];

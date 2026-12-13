@@ -218,6 +218,17 @@
     this file thrice to xz --list produces incorrect totals due to
     integer overflow.
 
+    bad-1-index-small-unpadded-1.xz has CRC64 Check (8 bytes) and an
+    Index Record with Unpadded Size 8 (Total Size 8). With XZ Utils
+    5.8.5 and older, xz -lvv computes a zero-byte Block Header read
+    and reads uninitialized stack memory.
+
+    bad-1-index-small-unpadded-2.xz has SHA-256 Check (32 bytes) and an
+    Index Record with Unpadded Size 8 (Total Size 8). With XZ Utils
+    5.8.5 and older, xz -lvv underflows uint64_t when subtracting the
+    Check size from Total Size and reads past the Block boundary,
+    reporting an unexpected end of file instead of corrupt data.
+
     bad-2-index-1.xz has wrong Unpadded Sizes in Index.
 
     bad-2-index-2.xz has wrong Uncompressed Sizes in Index.

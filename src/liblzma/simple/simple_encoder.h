@@ -15,6 +15,10 @@
 #include "simple_coder.h"
 
 
+extern uint64_t lzma_simple_memusage_align2(const void *options);
+extern uint64_t lzma_simple_memusage_align4(const void *options);
+extern uint64_t lzma_simple_memusage_align16(const void *options);
+
 extern lzma_ret lzma_simple_props_size(uint32_t *size, const void *options);
 
 extern lzma_ret lzma_simple_props_encode(const void *options, uint8_t *out);

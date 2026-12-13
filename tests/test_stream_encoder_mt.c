@@ -175,6 +175,46 @@ test_bug3(void)
 
 	lzma_end(&strm);
 }
+#ifdef HAVE_ENCODER_ARM64
+// Invalid BCJ options must be rejected at initialization and by
+// lzma_filters_update(), not in a worker thread after the Stream
+// Header has been produced and input consumed.
+static void
+test_invalid_bcj_options(void)
+{
+	static const lzma_options_bcj bcj_opt = {
+		.start_offset = 1, // Not a multiple of four.
+	};
+
+	static const lzma_filter bad_filters[] = {
+		{ LZMA_FILTER_ARM64, (lzma_options_bcj *)&bcj_opt },
+		{ LZMA_FILTER_LZMA2, (lzma_options_lzma *)&lzma2_opt },
+		{ LZMA_VLI_UNKNOWN, NULL }
+	};
+
+	lzma_mt mt = {
+		.flags = 0,
+		.threads = 2,
+		.block_size = 0,
+		.timeout = 0,
+		.filters = bad_filters,
+		.check = LZMA_CHECK_CRC32,
+	};
+
+	lzma_stream strm = LZMA_STREAM_INIT;
+	assert_lzma_ret(lzma_stream_encoder_mt(&strm, &mt),
+			LZMA_OPTIONS_ERROR);
+
+	// The same chain must also be rejected by lzma_filters_update()
+	// on an otherwise valid encoder.
+	mt.filters = filters;
+	assert_lzma_ret(lzma_stream_encoder_mt(&strm, &mt), LZMA_OK);
+	assert_lzma_ret(lzma_filters_update(&strm, bad_filters),
+			LZMA_OPTIONS_ERROR);
+
+	lzma_end(&strm);
+}
+#endif
 #endif
 
 
@@ -189,6 +229,9 @@ main(int argc, char **argv)
 	tuktest_run(test_bug1);
 	tuktest_run(test_bug2);
 	tuktest_run(test_bug3);
+#ifdef HAVE_ENCODER_ARM64
+	tuktest_run(test_invalid_bcj_options);
+#endif
 #endif
 
 	return tuktest_end();

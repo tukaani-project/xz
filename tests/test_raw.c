@@ -72,10 +72,35 @@ test_preset_dict(void)
 }
 
 
+// lzma_filters_update() must not dereference strm->internal when
+// the stream has only been initialized with LZMA_STREAM_INIT and
+// no encoder has been initialized yet.
+static void
+test_filters_update_fresh_stream(void)
+{
+#ifndef HAVE_ENCODERS
+	assert_skip("Encoder support disabled");
+#else
+	lzma_options_lzma opt;
+	assert_false(lzma_lzma_preset(&opt, 6));
+
+	lzma_filter filters[] = {
+		{ .id = LZMA_FILTER_LZMA2, .options = &opt },
+		{ .id = LZMA_VLI_UNKNOWN, .options = NULL },
+	};
+
+	lzma_stream strm = LZMA_STREAM_INIT;
+	assert_lzma_ret(lzma_filters_update(&strm, filters),
+			LZMA_PROG_ERROR);
+#endif
+}
+
+
 extern int
 main(int argc, char **argv)
 {
 	tuktest_start(argc, argv);
 	tuktest_run(test_preset_dict);
+	tuktest_run(test_filters_update_fresh_stream);
 	return tuktest_end();
 }

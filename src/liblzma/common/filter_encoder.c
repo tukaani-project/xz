@@ -102,7 +102,7 @@ static const lzma_filter_encoder encoders[] = {
 	{
 		.id = LZMA_FILTER_POWERPC,
 		.init = &lzma_simple_powerpc_encoder_init,
-		.memusage = NULL,
+		.memusage = &lzma_simple_memusage_align4,
 		.block_size = NULL,
 		.props_size_get = &lzma_simple_props_size,
 		.props_encode = &lzma_simple_props_encode,
@@ -112,7 +112,7 @@ static const lzma_filter_encoder encoders[] = {
 	{
 		.id = LZMA_FILTER_IA64,
 		.init = &lzma_simple_ia64_encoder_init,
-		.memusage = NULL,
+		.memusage = &lzma_simple_memusage_align16,
 		.block_size = NULL,
 		.props_size_get = &lzma_simple_props_size,
 		.props_encode = &lzma_simple_props_encode,
@@ -122,7 +122,7 @@ static const lzma_filter_encoder encoders[] = {
 	{
 		.id = LZMA_FILTER_ARM,
 		.init = &lzma_simple_arm_encoder_init,
-		.memusage = NULL,
+		.memusage = &lzma_simple_memusage_align4,
 		.block_size = NULL,
 		.props_size_get = &lzma_simple_props_size,
 		.props_encode = &lzma_simple_props_encode,
@@ -132,7 +132,7 @@ static const lzma_filter_encoder encoders[] = {
 	{
 		.id = LZMA_FILTER_ARMTHUMB,
 		.init = &lzma_simple_armthumb_encoder_init,
-		.memusage = NULL,
+		.memusage = &lzma_simple_memusage_align2,
 		.block_size = NULL,
 		.props_size_get = &lzma_simple_props_size,
 		.props_encode = &lzma_simple_props_encode,
@@ -142,7 +142,7 @@ static const lzma_filter_encoder encoders[] = {
 	{
 		.id = LZMA_FILTER_ARM64,
 		.init = &lzma_simple_arm64_encoder_init,
-		.memusage = NULL,
+		.memusage = &lzma_simple_memusage_align4,
 		.block_size = NULL,
 		.props_size_get = &lzma_simple_props_size,
 		.props_encode = &lzma_simple_props_encode,
@@ -152,7 +152,7 @@ static const lzma_filter_encoder encoders[] = {
 	{
 		.id = LZMA_FILTER_SPARC,
 		.init = &lzma_simple_sparc_encoder_init,
-		.memusage = NULL,
+		.memusage = &lzma_simple_memusage_align4,
 		.block_size = NULL,
 		.props_size_get = &lzma_simple_props_size,
 		.props_encode = &lzma_simple_props_encode,
@@ -162,7 +162,7 @@ static const lzma_filter_encoder encoders[] = {
 	{
 		.id = LZMA_FILTER_RISCV,
 		.init = &lzma_simple_riscv_encoder_init,
-		.memusage = NULL,
+		.memusage = &lzma_simple_memusage_align2,
 		.block_size = NULL,
 		.props_size_get = &lzma_simple_props_size,
 		.props_encode = &lzma_simple_props_encode,

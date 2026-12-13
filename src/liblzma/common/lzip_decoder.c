@@ -207,6 +207,7 @@ lzip_decode(void *coder_ptr, const lzma_allocator *allocator,
 		assert(coder->options.dict_size <= (UINT32_C(512) << 20));
 
 		coder->options.preset_dict = NULL;
+		coder->options.preset_dict_size = 0;
 		coder->options.lc = LZIP_LC;
 		coder->options.lp = LZIP_LP;
 		coder->options.pb = LZIP_PB;

@@ -1288,24 +1288,22 @@ stream_decode_mt(void *coder_ptr, const lzma_allocator *allocator,
 		lzma_next_end(&coder->block_decoder, allocator);
 		coder->mem_direct_mode = 0;
 
-		// Since we already know what the sizes are supposed to be,
-		// we can already add them to the Index hash. The Block
-		// decoder will verify the values while decoding.
-		const lzma_ret ret = lzma_index_hash_append(coder->index_hash,
-				lzma_block_unpadded_size(
-					&coder->block_options),
-				coder->block_options.uncompressed_size);
-		if (ret != LZMA_OK) {
-			coder->pending_error = ret;
-			coder->sequence = SEQ_ERROR;
-			break;
-		}
-
 		coder->sequence = SEQ_BLOCK_THR_INIT;
 		FALLTHROUGH;
 	}
 
 	case SEQ_BLOCK_THR_INIT: {
+		// If memlimit_stop (and thus memlimit_threading) was lowered
+		// via lzma_memlimit_set() while waiting in SEQ_BLOCK_THR_INIT,
+		// re-evaluate the limits in SEQ_BLOCK_INIT (which may switch
+		// to direct mode or return LZMA_MEMLIMIT_ERROR).
+		if (coder->mem_next_filters > coder->memlimit_stop
+				|| coder->mem_next_block
+					> coder->memlimit_threading) {
+			coder->sequence = SEQ_BLOCK_INIT;
+			break;
+		}
+
 		// We need to wait for a multiple conditions to become true
 		// until we can initialize the Block decoder and let a worker
 		// thread decode it:
@@ -1343,6 +1341,23 @@ stream_decode_mt(void *coder_ptr, const lzma_allocator *allocator,
 			assert(*out_pos == out_size);
 			assert(!lzma_outq_is_empty(&coder->outq));
 			return LZMA_OK;
+		}
+
+		// Since we already know what the sizes are supposed to be,
+		// we can now add them to the Index hash. The Block decoder
+		// will verify the values while decoding.
+		//
+		// This is done here instead of SEQ_BLOCK_INIT so that
+		// returning to SEQ_BLOCK_INIT after a memlimit change won't
+		// append the same Block twice.
+		lzma_ret ret = lzma_index_hash_append(coder->index_hash,
+				lzma_block_unpadded_size(
+					&coder->block_options),
+				coder->block_options.uncompressed_size);
+		if (ret != LZMA_OK) {
+			coder->pending_error = ret;
+			coder->sequence = SEQ_ERROR;
+			break;
 		}
 
 		// We know that we can start decoding this Block without
@@ -1441,7 +1456,7 @@ stream_decode_mt(void *coder_ptr, const lzma_allocator *allocator,
 		}
 
 		// Allocate memory for the output buffer in the output queue.
-		lzma_ret ret = lzma_outq_prealloc_buf(
+		ret = lzma_outq_prealloc_buf(
 				&coder->outq, allocator,
 				coder->block_options.uncompressed_size);
 		if (ret != LZMA_OK) {
@@ -1596,6 +1611,14 @@ stream_decode_mt(void *coder_ptr, const lzma_allocator *allocator,
 	}
 
 	case SEQ_BLOCK_DIRECT_INIT: {
+		// If memlimit_stop was lowered via lzma_memlimit_set() while
+		// waiting in SEQ_BLOCK_DIRECT_INIT, re-check it in
+		// SEQ_BLOCK_INIT so LZMA_MEMLIMIT_ERROR is returned cleanly.
+		if (coder->mem_next_filters > coder->memlimit_stop) {
+			coder->sequence = SEQ_BLOCK_INIT;
+			break;
+		}
+
 		// Wait for the threads to finish and that all decoded data
 		// has been copied to the output. That is, wait until the
 		// output queue becomes empty.
@@ -1845,8 +1868,9 @@ static lzma_ret
 stream_decoder_mt_memconfig(void *coder_ptr, uint64_t *memusage,
 		uint64_t *old_memlimit, uint64_t new_memlimit)
 {
-	// NOTE: This function gets/sets memlimit_stop. For now,
-	// memlimit_threading cannot be modified after initialization.
+	// NOTE: This function gets/sets memlimit_stop. memlimit_threading
+	// cannot be increased after initialization, but it is clamped down
+	// if memlimit_stop is lowered below it.
 	//
 	// *memusage will include cached memory too. Excluding cached memory
 	// would be misleading and it wouldn't help the applications to
@@ -1890,6 +1914,17 @@ stream_decoder_mt_memconfig(void *coder_ptr, uint64_t *memusage,
 			return LZMA_MEMLIMIT_ERROR;
 
 		coder->memlimit_stop = new_memlimit;
+
+		// Keep memlimit_threading <= memlimit_stop just like
+		// stream_decoder_mt_init() does so lowering memlimit_stop
+		// cannot be bypassed by multithreaded allocations.
+		//
+		// Because *memusage >= coder->mem_in_use +
+		// coder->outq.mem_in_use and coder->mem_in_use can only
+		// decrease asynchronously, memlimit_threading stays >=
+		// coder->mem_in_use + coder->outq.mem_in_use.
+		if (coder->memlimit_threading > coder->memlimit_stop)
+			coder->memlimit_threading = coder->memlimit_stop;
 	}
 
 	return LZMA_OK;

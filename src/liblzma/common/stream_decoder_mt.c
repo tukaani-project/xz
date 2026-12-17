@@ -68,7 +68,8 @@ struct worker_thread {
 	lzma_outbuf *outbuf;
 
 	/// Amount of compressed data that has already been decompressed.
-	/// This is updated from in_pos when our mutex is locked.
+	/// This is updated from in_pos when thr->mutex or coder->mutex is
+	/// locked (get_progress() holds both mutexes).
 	/// This is size_t, not uint64_t, because per-thread progress
 	/// is limited to sizes of allocated buffers.
 	size_t progress_in;
@@ -407,12 +408,23 @@ next_loop_unlocked:
 			// from thr->outbuf. Tell the main thread about
 			// our progress.
 			//
+			// Update progress_in and progress_out atomically with
+			// outbuf->pos under thr->coder->mutex so that
+			// stream_decoder_mt_get_progress() (which locks both
+			// coder->mutex and thr->mutex) never observes
+			// progress_out < strm->total_out after the main
+			// thread consumes the newly published output (or if
+			// threads_stop() moves this worker to THR_IDLE before
+			// the next loop iteration).
+			//
 			// NOTE: It's possible that we consumed input without
 			// producing any new output so it's possible that only
 			// in_pos has changed. If thr->partial_update_started
 			// was false, it is possible that neither in_pos nor
 			// out_pos has changed.
 			mythread_sync(thr->coder->mutex) {
+				thr->progress_in = thr->in_pos;
+				thr->progress_out = thr->out_pos;
 				thr->outbuf->pos = thr->out_pos;
 				thr->outbuf->decoder_in_pos = thr->in_pos;
 				mythread_cond_signal(&thr->coder->cond);
@@ -1276,24 +1288,22 @@ stream_decode_mt(void *coder_ptr, const lzma_allocator *allocator,
 		lzma_next_end(&coder->block_decoder, allocator);
 		coder->mem_direct_mode = 0;
 
-		// Since we already know what the sizes are supposed to be,
-		// we can already add them to the Index hash. The Block
-		// decoder will verify the values while decoding.
-		const lzma_ret ret = lzma_index_hash_append(coder->index_hash,
-				lzma_block_unpadded_size(
-					&coder->block_options),
-				coder->block_options.uncompressed_size);
-		if (ret != LZMA_OK) {
-			coder->pending_error = ret;
-			coder->sequence = SEQ_ERROR;
-			break;
-		}
-
 		coder->sequence = SEQ_BLOCK_THR_INIT;
 		FALLTHROUGH;
 	}
 
 	case SEQ_BLOCK_THR_INIT: {
+		// If memlimit_stop (and thus memlimit_threading) was lowered
+		// via lzma_memlimit_set() while waiting in SEQ_BLOCK_THR_INIT,
+		// re-evaluate the limits in SEQ_BLOCK_INIT (which may switch
+		// to direct mode or return LZMA_MEMLIMIT_ERROR).
+		if (coder->mem_next_filters > coder->memlimit_stop
+				|| coder->mem_next_block
+					> coder->memlimit_threading) {
+			coder->sequence = SEQ_BLOCK_INIT;
+			break;
+		}
+
 		// We need to wait for a multiple conditions to become true
 		// until we can initialize the Block decoder and let a worker
 		// thread decode it:
@@ -1331,6 +1341,23 @@ stream_decode_mt(void *coder_ptr, const lzma_allocator *allocator,
 			assert(*out_pos == out_size);
 			assert(!lzma_outq_is_empty(&coder->outq));
 			return LZMA_OK;
+		}
+
+		// Since we already know what the sizes are supposed to be,
+		// we can now add them to the Index hash. The Block decoder
+		// will verify the values while decoding.
+		//
+		// This is done here instead of SEQ_BLOCK_INIT so that
+		// returning to SEQ_BLOCK_INIT after a memlimit change won't
+		// append the same Block twice.
+		lzma_ret ret = lzma_index_hash_append(coder->index_hash,
+				lzma_block_unpadded_size(
+					&coder->block_options),
+				coder->block_options.uncompressed_size);
+		if (ret != LZMA_OK) {
+			coder->pending_error = ret;
+			coder->sequence = SEQ_ERROR;
+			break;
 		}
 
 		// We know that we can start decoding this Block without
@@ -1429,7 +1456,7 @@ stream_decode_mt(void *coder_ptr, const lzma_allocator *allocator,
 		}
 
 		// Allocate memory for the output buffer in the output queue.
-		lzma_ret ret = lzma_outq_prealloc_buf(
+		ret = lzma_outq_prealloc_buf(
 				&coder->outq, allocator,
 				coder->block_options.uncompressed_size);
 		if (ret != LZMA_OK) {
@@ -1462,6 +1489,7 @@ stream_decode_mt(void *coder_ptr, const lzma_allocator *allocator,
 		// Check if memory usage calculation and Block encoder
 		// initialization succeeded.
 		if (ret != LZMA_OK) {
+			coder->thr = NULL;
 			coder->pending_error = ret;
 			coder->sequence = SEQ_ERROR;
 			break;
@@ -1518,6 +1546,8 @@ stream_decode_mt(void *coder_ptr, const lzma_allocator *allocator,
 		lzma_bufcpy(in, in_pos, in_size, coder->thr->in,
 				&cur_in_filled, coder->thr->in_size);
 
+		const bool block_filled = cur_in_filled == coder->thr->in_size;
+
 		// Tell the thread how much we copied.
 		mythread_sync(coder->thr->mutex) {
 			coder->thr->in_filled = cur_in_filled;
@@ -1531,16 +1561,32 @@ stream_decode_mt(void *coder_ptr, const lzma_allocator *allocator,
 			mythread_cond_signal(&coder->thr->cond);
 		}
 
+		// Once the whole Block has been copied and made visible to
+		// the worker thread, the worker may finish and free thr->in
+		// (setting thr->in = NULL without a lock) at any moment.
+		// Release coder->thr and advance the sequence before calling
+		// read_output_and_wait() so that a subsequent call after
+		// LZMA_TIMED_OUT cannot re-enter SEQ_BLOCK_THR_RUN and race
+		// on coder->thr->in or wake an already-finished worker.
+		if (block_filled) {
+			coder->thr = NULL;
+			coder->sequence = SEQ_BLOCK_HEADER;
+
+			// If no more input is left in this call, let
+			// SEQ_BLOCK_HEADER handle waiting for output and
+			// immediate truncation detection with LZMA_FAIL_FAST.
+			if (*in_pos == in_size)
+				break;
+		}
+
 		// Read output from the output queue. Just like in
 		// SEQ_BLOCK_HEADER, we wait to fill the output buffer
 		// only if waiting_allowed was set to true in the beginning
 		// of this function (see the comment there) and there is
-		// no input available. In SEQ_BLOCK_HEADER, there is never
-		// input available when read_output_and_wait() is called,
-		// but here there can be when LZMA_FINISH is used, thus we
-		// need to check if *in_pos == in_size. Otherwise we would
-		// wait here instead of using the available input to start
-		// a new thread.
+		// no input available. When block_filled is true and more
+		// input remains (*in_pos < in_size), we only drain already
+		// available output without waiting so that the remaining
+		// input can immediately be used to start the next Block.
 		return_if_error(read_output_and_wait(coder, allocator,
 				out, out_pos, out_size,
 				NULL,
@@ -1548,28 +1594,31 @@ stream_decode_mt(void *coder_ptr, const lzma_allocator *allocator,
 				&wait_abs, &has_blocked));
 
 		if (coder->pending_error != LZMA_OK) {
+			coder->thr = NULL;
 			coder->sequence = SEQ_ERROR;
 			break;
 		}
 
 		// Return if the input didn't contain the whole Block.
-		//
-		// NOTE: When we updated coder->thr->in_filled a few lines
-		// above, the worker thread might by now have finished its
-		// work and returned itself back to the stack of free threads.
-		if (coder->thr->in_filled < coder->thr->in_size) {
+		if (!block_filled) {
 			assert(*in_pos == in_size);
 			return LZMA_OK;
 		}
 
 		// The whole Block has been copied to the thread-specific
 		// buffer. Continue from the next Block Header or Index.
-		coder->thr = NULL;
-		coder->sequence = SEQ_BLOCK_HEADER;
 		break;
 	}
 
 	case SEQ_BLOCK_DIRECT_INIT: {
+		// If memlimit_stop was lowered via lzma_memlimit_set() while
+		// waiting in SEQ_BLOCK_DIRECT_INIT, re-check it in
+		// SEQ_BLOCK_INIT so LZMA_MEMLIMIT_ERROR is returned cleanly.
+		if (coder->mem_next_filters > coder->memlimit_stop) {
+			coder->sequence = SEQ_BLOCK_INIT;
+			break;
+		}
+
 		// Wait for the threads to finish and that all decoded data
 		// has been copied to the output. That is, wait until the
 		// output queue becomes empty.
@@ -1819,8 +1868,9 @@ static lzma_ret
 stream_decoder_mt_memconfig(void *coder_ptr, uint64_t *memusage,
 		uint64_t *old_memlimit, uint64_t new_memlimit)
 {
-	// NOTE: This function gets/sets memlimit_stop. For now,
-	// memlimit_threading cannot be modified after initialization.
+	// NOTE: This function gets/sets memlimit_stop. memlimit_threading
+	// cannot be increased after initialization, but it is clamped down
+	// if memlimit_stop is lowered below it.
 	//
 	// *memusage will include cached memory too. Excluding cached memory
 	// would be misleading and it wouldn't help the applications to
@@ -1864,6 +1914,17 @@ stream_decoder_mt_memconfig(void *coder_ptr, uint64_t *memusage,
 			return LZMA_MEMLIMIT_ERROR;
 
 		coder->memlimit_stop = new_memlimit;
+
+		// Keep memlimit_threading <= memlimit_stop just like
+		// stream_decoder_mt_init() does so lowering memlimit_stop
+		// cannot be bypassed by multithreaded allocations.
+		//
+		// Because *memusage >= coder->mem_in_use +
+		// coder->outq.mem_in_use and coder->mem_in_use can only
+		// decrease asynchronously, memlimit_threading stays >=
+		// coder->mem_in_use + coder->outq.mem_in_use.
+		if (coder->memlimit_threading > coder->memlimit_stop)
+			coder->memlimit_threading = coder->memlimit_stop;
 	}
 
 	return LZMA_OK;

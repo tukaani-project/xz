@@ -68,7 +68,8 @@ struct worker_thread {
 	lzma_outbuf *outbuf;
 
 	/// Amount of compressed data that has already been decompressed.
-	/// This is updated from in_pos when our mutex is locked.
+	/// This is updated from in_pos when thr->mutex or coder->mutex is
+	/// locked (get_progress() holds both mutexes).
 	/// This is size_t, not uint64_t, because per-thread progress
 	/// is limited to sizes of allocated buffers.
 	size_t progress_in;
@@ -407,12 +408,23 @@ next_loop_unlocked:
 			// from thr->outbuf. Tell the main thread about
 			// our progress.
 			//
+			// Update progress_in and progress_out atomically with
+			// outbuf->pos under thr->coder->mutex so that
+			// stream_decoder_mt_get_progress() (which locks both
+			// coder->mutex and thr->mutex) never observes
+			// progress_out < strm->total_out after the main
+			// thread consumes the newly published output (or if
+			// threads_stop() moves this worker to THR_IDLE before
+			// the next loop iteration).
+			//
 			// NOTE: It's possible that we consumed input without
 			// producing any new output so it's possible that only
 			// in_pos has changed. If thr->partial_update_started
 			// was false, it is possible that neither in_pos nor
 			// out_pos has changed.
 			mythread_sync(thr->coder->mutex) {
+				thr->progress_in = thr->in_pos;
+				thr->progress_out = thr->out_pos;
 				thr->outbuf->pos = thr->out_pos;
 				thr->outbuf->decoder_in_pos = thr->in_pos;
 				mythread_cond_signal(&thr->coder->cond);

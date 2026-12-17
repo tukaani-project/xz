@@ -1462,6 +1462,7 @@ stream_decode_mt(void *coder_ptr, const lzma_allocator *allocator,
 		// Check if memory usage calculation and Block encoder
 		// initialization succeeded.
 		if (ret != LZMA_OK) {
+			coder->thr = NULL;
 			coder->pending_error = ret;
 			coder->sequence = SEQ_ERROR;
 			break;
@@ -1518,6 +1519,8 @@ stream_decode_mt(void *coder_ptr, const lzma_allocator *allocator,
 		lzma_bufcpy(in, in_pos, in_size, coder->thr->in,
 				&cur_in_filled, coder->thr->in_size);
 
+		const bool block_filled = cur_in_filled == coder->thr->in_size;
+
 		// Tell the thread how much we copied.
 		mythread_sync(coder->thr->mutex) {
 			coder->thr->in_filled = cur_in_filled;
@@ -1531,16 +1534,32 @@ stream_decode_mt(void *coder_ptr, const lzma_allocator *allocator,
 			mythread_cond_signal(&coder->thr->cond);
 		}
 
+		// Once the whole Block has been copied and made visible to
+		// the worker thread, the worker may finish and free thr->in
+		// (setting thr->in = NULL without a lock) at any moment.
+		// Release coder->thr and advance the sequence before calling
+		// read_output_and_wait() so that a subsequent call after
+		// LZMA_TIMED_OUT cannot re-enter SEQ_BLOCK_THR_RUN and race
+		// on coder->thr->in or wake an already-finished worker.
+		if (block_filled) {
+			coder->thr = NULL;
+			coder->sequence = SEQ_BLOCK_HEADER;
+
+			// If no more input is left in this call, let
+			// SEQ_BLOCK_HEADER handle waiting for output and
+			// immediate truncation detection with LZMA_FAIL_FAST.
+			if (*in_pos == in_size)
+				break;
+		}
+
 		// Read output from the output queue. Just like in
 		// SEQ_BLOCK_HEADER, we wait to fill the output buffer
 		// only if waiting_allowed was set to true in the beginning
 		// of this function (see the comment there) and there is
-		// no input available. In SEQ_BLOCK_HEADER, there is never
-		// input available when read_output_and_wait() is called,
-		// but here there can be when LZMA_FINISH is used, thus we
-		// need to check if *in_pos == in_size. Otherwise we would
-		// wait here instead of using the available input to start
-		// a new thread.
+		// no input available. When block_filled is true and more
+		// input remains (*in_pos < in_size), we only drain already
+		// available output without waiting so that the remaining
+		// input can immediately be used to start the next Block.
 		return_if_error(read_output_and_wait(coder, allocator,
 				out, out_pos, out_size,
 				NULL,
@@ -1548,24 +1567,19 @@ stream_decode_mt(void *coder_ptr, const lzma_allocator *allocator,
 				&wait_abs, &has_blocked));
 
 		if (coder->pending_error != LZMA_OK) {
+			coder->thr = NULL;
 			coder->sequence = SEQ_ERROR;
 			break;
 		}
 
 		// Return if the input didn't contain the whole Block.
-		//
-		// NOTE: When we updated coder->thr->in_filled a few lines
-		// above, the worker thread might by now have finished its
-		// work and returned itself back to the stack of free threads.
-		if (coder->thr->in_filled < coder->thr->in_size) {
+		if (!block_filled) {
 			assert(*in_pos == in_size);
 			return LZMA_OK;
 		}
 
 		// The whole Block has been copied to the thread-specific
 		// buffer. Continue from the next Block Header or Index.
-		coder->thr = NULL;
-		coder->sequence = SEQ_BLOCK_HEADER;
 		break;
 	}
 

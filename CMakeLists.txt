@@ -2218,6 +2218,11 @@ this many MiB of RAM if xz cannot determine the amount at runtime")
         target_compile_definitions(xz PRIVATE "${SANDBOX_COMPILE_DEFINITION}")
     endif()
 
+    if(SANDBOX_COMPILE_DEFINITION STREQUAL "HAVE_LINUX_LANDLOCK")
+        check_symbol_exists(eventfd sys/eventfd.h HAVE_EVENTFD)
+        tuklib_add_definition_if(xz HAVE_EVENTFD)
+    endif()
+
     tuklib_progname(xz)
     tuklib_mbstr(xz)
 

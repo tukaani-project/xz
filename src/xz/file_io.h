@@ -94,7 +94,7 @@ extern void io_init(void);
 
 
 #ifndef TUKLIB_DOSLIKE
-/// \brief      Write a byte to user_abort_pipe[1]
+/// \brief      Notify the polling thread via user_abort_pipe[1]
 ///
 /// This is called from a signal handler.
 extern void io_write_to_user_abort_pipe(void);

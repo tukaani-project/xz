@@ -342,21 +342,24 @@ sandbox_enter(int src_fd)
 #elif defined(HAVE_LINUX_LANDLOCK)
 	struct landlock_ruleset_attr attr;
 	if (my_landlock_ruleset_attr_forbid_all(&attr) > 0) {
+		// With more files to open, allow reads as in xz's
+		// read-only sandbox. Keeping READ_DIR allows reporting
+		// "Is a directory" instead of "Permission denied".
+		if (src_fd == -1)
+			attr.handled_access_fs &= ~(
+					LANDLOCK_ACCESS_FS_READ_FILE
+					| LANDLOCK_ACCESS_FS_READ_DIR);
+
 		const int ruleset_fd = my_landlock_create_ruleset(
 				&attr, sizeof(attr), 0);
 		if (ruleset_fd < 0)
 			goto error;
 
-		// All files we need should have already been opened. Thus,
-		// we don't need to add any rules using landlock_add_rule(2)
-		// before activating the sandbox.
 		if (my_landlock_restrict_self(ruleset_fd, 0) != 0)
 			goto error;
 
 		(void)close(ruleset_fd);
 	}
-
-	(void)src_fd;
 
 #else
 #	error ENABLE_SANDBOX is defined but no sandboxing method was found.
@@ -443,6 +446,13 @@ main(int argc, char **argv)
 #endif
 		uncompress(&strm, stdin, "(stdin)");
 	} else {
+#ifdef HAVE_LINUX_LANDLOCK
+		// Apply one read-only layer for the whole list. Once the
+		// last file is open, sandbox_enter() will forbid reads too.
+		if (argc - optind > 1)
+			sandbox_enter(-1);
+#endif
+
 		// Loop through the filenames given on the command line.
 		do {
 			FILE *src_file;

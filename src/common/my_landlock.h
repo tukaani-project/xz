@@ -46,6 +46,11 @@
 #	define LANDLOCK_ACCESS_FS_RESOLVE_UNIX  (1ULL << 16)
 #endif
 
+// Synchronize existing threads using Landlock ABI version 8 or later.
+#ifndef LANDLOCK_RESTRICT_SELF_TSYNC
+#	define LANDLOCK_RESTRICT_SELF_TSYNC     (1U << 3)
+#endif
+
 // handled_access_net was added in ABI version 4. Provide fallbacks
 // for handled_access_net flags that were added in ABI version 10.
 #ifndef LANDLOCK_ACCESS_NET_BIND_UDP
@@ -207,6 +212,22 @@ my_landlock_create_ruleset(const struct landlock_ruleset_attr *attr,
 {
 	return syscall(SYS_landlock_create_ruleset, attr, size, flags);
 }
+
+
+#ifdef SYS_landlock_add_rule
+/// \brief      Allow the specified actions beneath a directory
+static inline int
+my_landlock_add_path(int ruleset_fd, int parent_fd, uint64_t allowed_access)
+{
+	const struct landlock_path_beneath_attr path = {
+		.allowed_access = allowed_access,
+		.parent_fd = parent_fd,
+	};
+
+	return syscall(SYS_landlock_add_rule, ruleset_fd,
+			LANDLOCK_RULE_PATH_BENEATH, &path, 0);
+}
+#endif
 
 
 /// \brief      Wrapper for the landlock_restrict_self(2) syscall

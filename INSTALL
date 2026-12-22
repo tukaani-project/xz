@@ -612,9 +612,17 @@ XZ Utils Installation
                 used. This is a common use case, for example,
                 (de)compressing .tar.xz files via GNU tar. The sandbox is
                 also used for single-file 'xz --test' or 'xz --list'.
-                xzdec always uses the sandbox, except when more than one
-                file are decompressed. In this case it will enable the
-                sandbox for the last file that is decompressed.
+
+                With Landlock, when xz processes a single named file
+                without --files or --files0 and writes to disk, it also
+                restricts new file opens after opening the input and
+                again after opening the output. With path rule support,
+                output creation and file removal are restricted to the
+                directory tree containing the input.
+
+                xzdec and lzmadec enable the strict sandbox when the
+                last input is open. With pledge or Landlock, they also
+                use a read-only sandbox while processing earlier inputs.
 
                 Supported METHODs:
 

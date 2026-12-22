@@ -276,6 +276,13 @@ main(int argc, char **argv)
 		if (args.files_name == NULL && args.arg_count == 1)
 			sandbox_allow_strict();
 	}
+#ifdef HAVE_LINUX_LANDLOCK
+	else if (args.files_name == NULL && args.arg_count == 1) {
+		// Both filenames will be in the same directory. Once the
+		// input is open, no more files need to be opened for reading.
+		sandbox_allow_single_file(args.arg_names[0]);
+	}
+#endif
 #endif
 
 	// coder_run() handles compression, decompression, and testing.

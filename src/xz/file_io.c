@@ -1133,6 +1133,12 @@ io_open_dest(file_pair *pair)
 	signals_block();
 	const bool ret = io_open_dest_real(pair);
 	signals_unblock();
+
+#ifdef HAVE_LINUX_LANDLOCK
+	if (!ret && sandbox_after_open_dest())
+		return true;
+#endif
+
 	return ret;
 }
 

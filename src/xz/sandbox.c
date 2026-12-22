@@ -42,16 +42,11 @@ sandbox_allow_strict(void)
 }
 
 
-// Strict sandboxing prevents opening any files. This *tries* to ensure
+// Denying new reads can prevent opening locale files. This *tries* to ensure
 // that any auxiliary files that might be required are already open.
-//
-// Returns true if strict sandboxing is allowed, false otherwise.
-static bool
-prepare_for_strict_sandbox(void)
+static void
+preload_locale(void)
 {
-	if (!strict_sandbox_allowed)
-		return false;
-
 	const char dummy_str[] = "x";
 
 	// Try to ensure that both libc and xz locale files have been
@@ -62,6 +57,17 @@ prepare_for_strict_sandbox(void)
 	// characters have been loaded. This is needed at least with glibc.
 	tuklib_mbstr_width(dummy_str, NULL);
 
+	return;
+}
+
+
+static bool
+prepare_for_strict_sandbox(void)
+{
+	if (!strict_sandbox_allowed)
+		return false;
+
+	preload_locale();
 	return true;
 }
 
@@ -122,47 +128,84 @@ sandbox_enable_strict_if_allowed(int src_fd lzma_attribute((__unused__)),
 //////////////
 
 #include "my_landlock.h"
+#include <fcntl.h>
+#include <libgen.h>
 
 
-// The required_rights should have those bits set that must not be restricted.
-// This function will then bitwise-and ~required_rights with a mask matching
-// the Landlock ABI version, leaving only those bits set that are supported
-// by the ABI and allowed to be restricted by the function argument.
-static void
-enable_landlock(uint64_t required_rights)
+static const char *single_file;
+
+
+extern void
+sandbox_allow_single_file(const char *src_name)
+{
+	single_file = src_name;
+	return;
+}
+
+
+// Leave required_rights unrestricted, or allow them only under the
+// parent directory of src_name. Return true on error.
+static bool
+apply_landlock(uint64_t required_rights, const char *src_name, bool sync_threads)
 {
 	// Initialize the ruleset to forbid all actions that the available
 	// Landlock ABI version supports. Return if Landlock isn't supported
 	// at all.
 	struct landlock_ruleset_attr attr;
-	if (my_landlock_ruleset_attr_forbid_all(&attr) == -1)
-		return;
+	const int abi = my_landlock_ruleset_attr_forbid_all(&attr);
+	if (abi == -1)
+		return false;
 
-	// Allow the required rights.
-	attr.handled_access_fs &= ~required_rights;
+	// Builds without path rules can still forbid new file reads.
+#if !defined(SYS_landlock_add_rule) || !defined(O_PATH)
+	src_name = NULL;
+#endif
+	if (src_name == NULL)
+		attr.handled_access_fs &= ~required_rights;
 
 	// Create the ruleset in the kernel. This shouldn't fail.
 	const int ruleset_fd = my_landlock_create_ruleset(
 			&attr, sizeof(attr), 0);
 	if (ruleset_fd < 0)
-		message_fatal("Failed to enable the sandbox");
+		return true;
 
-	// All files we need should have already been opened. Thus,
-	// we don't need to add any rules using landlock_add_rule(2)
-	// before activating the sandbox.
-	//
-	// NOTE: It's possible that the hack prepare_for_strict_sandbox()
-	// isn't be good enough. It tries to get translations and
-	// libc-specific files loaded but if it's not good enough
-	// then perhaps a Landlock rule to allow reading from /usr
-	// and/or the xz installation prefix would be needed.
-	//
-	// prctl(PR_SET_NO_NEW_PRIVS, ...) was already called in
-	// sandbox_init() so we don't do it here again.
-	if (my_landlock_restrict_self(ruleset_fd, 0) != 0)
-		message_fatal("Failed to enable the sandbox");
+	bool error = false;
+#if defined(SYS_landlock_add_rule) && defined(O_PATH)
+	if (src_name != NULL) {
+		// suffix_set() rejects directory separators. O_PATH doesn't
+		// require read permission on the directory with --no-sync.
+		char *buf = xstrdup(src_name);
+		const int dir_fd = open(dirname(buf), O_PATH | O_DIRECTORY);
+		free(buf);
+
+		if (dir_fd < 0) {
+			error = true;
+		} else {
+			error = my_landlock_add_path(ruleset_fd, dir_fd,
+					required_rights) != 0;
+			(void)close(dir_fd);
+		}
+	}
+#endif
+
+	// The first layer for a single file precedes coder initialization.
+	// For the later layer, include existing threads when supported.
+	const uint32_t flags = sync_threads && abi >= 8
+			? LANDLOCK_RESTRICT_SELF_TSYNC : 0;
+	if (!error)
+		error = my_landlock_restrict_self(ruleset_fd, flags) != 0;
 
 	(void)close(ruleset_fd);
+	return error;
+}
+
+
+static void
+enable_landlock(uint64_t required_rights)
+{
+	if (apply_landlock(required_rights, NULL, false))
+		message_fatal("Failed to enable the sandbox");
+
 	return;
 }
 
@@ -223,6 +266,22 @@ sandbox_enable_strict_if_allowed(int src_fd lzma_attribute((__unused__)),
 		int pipe_event_fd lzma_attribute((__unused__)),
 		int pipe_write_fd lzma_attribute((__unused__)))
 {
+	if (single_file != NULL) {
+		// The input is already open. Limit output creation, --force,
+		// directory syncing, and cleanup before reading any data.
+		preload_locale();
+		uint64_t rights = LANDLOCK_ACCESS_FS_WRITE_FILE
+				| LANDLOCK_ACCESS_FS_MAKE_REG
+				| LANDLOCK_ACCESS_FS_REMOVE_FILE;
+		if (opt_synchronous)
+			rights |= LANDLOCK_ACCESS_FS_READ_DIR;
+
+		if (apply_landlock(rights, single_file, false))
+			message_fatal("Failed to enable the sandbox");
+
+		return;
+	}
+
 	if (!prepare_for_strict_sandbox())
 		return;
 
@@ -233,6 +292,22 @@ sandbox_enable_strict_if_allowed(int src_fd lzma_attribute((__unused__)),
 	// the only input file has already been opened.
 	enable_landlock(0);
 	return;
+}
+
+
+extern bool
+sandbox_after_open_dest(void)
+{
+	// The file descriptors needed for I/O and syncing are open. Only
+	// successful input removal and failed output cleanup still need
+	// unlink(). The previous directory restriction remains in force.
+	if (single_file != NULL && apply_landlock(
+			LANDLOCK_ACCESS_FS_REMOVE_FILE, NULL, true)) {
+		message_error("Failed to enable the sandbox");
+		return true;
+	}
+
+	return false;
 }
 
 

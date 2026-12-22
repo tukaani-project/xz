@@ -32,12 +32,24 @@ extern void sandbox_enable_read_only(void);
 extern void sandbox_allow_strict(void);
 
 
-/// \brief      Enable sandboxing that allows reading from one file
+/// \brief      Apply additional restrictions once the source has been opened
 ///
-/// This does nothing if sandbox_allow_strict() hasn't been called.
+/// This does nothing unless sandbox_allow_strict() or, with Landlock,
+/// sandbox_allow_single_file() has been called.
 ///
 /// \param      src_fd          File descriptor open for reading
 /// \param      pipe_event_fd   user_abort_pipe[0] from file_io.c
 /// \param      pipe_write_fd   user_abort_pipe[1] from file_io.c
 extern void sandbox_enable_strict_if_allowed(
 		int src_fd, int pipe_event_fd, int pipe_write_fd);
+
+
+#ifdef HAVE_LINUX_LANDLOCK
+/// Remember a single named input whose output will be in the same directory.
+extern void sandbox_allow_single_file(const char *src_name);
+
+
+/// Drop the ability to open files once the output is open.
+/// Return true on error so that the caller can clean up the output.
+extern bool sandbox_after_open_dest(void);
+#endif

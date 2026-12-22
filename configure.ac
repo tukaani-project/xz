@@ -1271,6 +1271,7 @@ AS_CASE([$enable_sandbox],
 				[Define to 1 if Linux Landlock is supported.
 				See configure.ac for details.])
 			AC_MSG_RESULT([yes])
+			AC_CHECK_FUNCS([eventfd])
 		], [
 			AC_MSG_RESULT([no])
 		])

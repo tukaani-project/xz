@@ -13,6 +13,10 @@
 
 #include <fcntl.h>
 
+#ifdef HAVE_EVENTFD
+#	include <sys/eventfd.h>
+#endif
+
 #ifdef TUKLIB_DOSLIKE
 #	include <io.h>
 #else
@@ -119,7 +123,8 @@ static int stdout_flags;
 static bool restore_stdout_flags = false;
 
 /// Self-pipe used together with the user_abort variable to avoid
-/// race conditions with signal handling.
+/// race conditions with signal handling. With eventfd both entries
+/// refer to the same file descriptor.
 static int user_abort_pipe[2];
 #endif
 
@@ -140,6 +145,19 @@ io_init(void)
 	// If fchown() fails setting the owner, we warn about it only if
 	// we are root.
 	warn_fchown = geteuid() == 0;
+
+#if defined(HAVE_EVENTFD) && defined(EFD_NONBLOCK) && defined(EFD_CLOEXEC)
+	// Only a wakeup is needed. Using one descriptor instead of two
+	// leaves room for a Landlock ruleset while both files and the
+	// directory for fsync() are open. Fall back to the self-pipe
+	// if eventfd isn't available at run time.
+	const int fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+	if (fd != -1) {
+		user_abort_pipe[0] = fd;
+		user_abort_pipe[1] = fd;
+		return;
+	}
+#endif
 
 	// Create a pipe for the self-pipe trick.
 	if (pipe(user_abort_pipe))
@@ -175,8 +193,14 @@ io_write_to_user_abort_pipe(void)
 	// there's not much we can do since this is called in a signal
 	// handler. So ignore the errors and try to avoid warnings with
 	// GCC and glibc when _FORTIFY_SOURCE=2 is used.
-	uint8_t b = '\0';
-	const ssize_t ret = write(user_abort_pipe[1], &b, 1);
+#ifdef HAVE_EVENTFD
+	// eventfd requires an eight-byte nonzero increment. The same
+	// write also works with the non-blocking fallback pipe.
+	const uint64_t b = 1;
+#else
+	const uint8_t b = 0;
+#endif
+	const ssize_t ret = write(user_abort_pipe[1], &b, sizeof(b));
 	(void)ret;
 	return;
 }
@@ -1109,6 +1133,12 @@ io_open_dest(file_pair *pair)
 	signals_block();
 	const bool ret = io_open_dest_real(pair);
 	signals_unblock();
+
+#ifdef HAVE_LINUX_LANDLOCK
+	if (!ret && sandbox_after_open_dest())
+		return true;
+#endif
+
 	return ret;
 }
 

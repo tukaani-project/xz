@@ -110,6 +110,14 @@ do
 	"${DECODE_BYTE_BY_BYTE}" "$I" > /dev/null || exit 1
 done
 
+# The read-only sandbox must still allow opening the next input.
+# The strict sandbox can only be enabled once the last input is open.
+I="$srcdir/files/good-0-empty.xz"
+if test -n "$XZDEC" && ! "$XZDEC" - "$I" < "$I" > /dev/null; then
+	echo "xzdec failed with multiple inputs"
+	exit 1
+fi
+
 for I in "$srcdir"/files/bad-*.xz
 do
 	if test -n "$XZ" && "$XZ" -dc "$I" > /dev/null 2>&1; then

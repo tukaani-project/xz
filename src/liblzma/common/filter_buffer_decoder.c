@@ -59,26 +59,40 @@ lzma_raw_buffer_decode(
 				// All the input was consumed and output
 				// buffer is full. Now we don't immediately
 				// know the reason for the error. Try
-				// decoding one more byte. If it succeeds,
-				// then the output buffer was too small. If
-				// we cannot get a new output byte, the input
-				// is truncated.
+				// decoding one more byte. Check both the
+				// return value and whether a byte was
+				// produced so that a corrupt stream (which
+				// may emit a byte before reporting
+				// LZMA_DATA_ERROR) is not misreported as
+				// LZMA_BUF_ERROR, and a completed stream
+				// with zero extra bytes is not misreported
+				// as LZMA_DATA_ERROR.
 				uint8_t tmp[1];
 				size_t tmp_pos = 0;
-				(void)next.code(next.coder, allocator,
+				const lzma_ret tmp_ret = next.code(
+						next.coder, allocator,
 						in, in_pos, in_size,
 						tmp, &tmp_pos, 1, LZMA_FINISH);
 
-				if (tmp_pos == 1)
+				if (tmp_ret == LZMA_STREAM_END
+						&& tmp_pos == 0) {
+					ret = LZMA_OK;
+				} else if (tmp_ret != LZMA_OK && tmp_ret
+						!= LZMA_STREAM_END) {
+					ret = tmp_ret;
+				} else if (tmp_pos == 1) {
 					ret = LZMA_BUF_ERROR;
-				else
+				} else {
 					ret = LZMA_DATA_ERROR;
+				}
 			}
 		}
 
-		// Restore the positions.
-		*in_pos = in_start;
-		*out_pos = out_start;
+		if (ret != LZMA_OK) {
+			// Restore the positions.
+			*in_pos = in_start;
+			*out_pos = out_start;
+		}
 	}
 
 	lzma_next_end(&next, allocator);

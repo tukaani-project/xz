@@ -100,12 +100,24 @@ rc_read_init(lzma_range_decoder *rc, const uint8_t *restrict in,
 /// Makes local copies of range decoder and *in_pos variables. Doing this
 /// improves speed significantly. The range decoder macros expect also
 /// variables 'in' and 'in_size' to be defined.
+///
+/// When no input bytes are available ((in_pos) == in_size), 'in' may be
+/// NULL. Pointing the local pointers to a dummy byte avoids C99/C11
+/// undefined behavior (NULL + 0, NULL - NULL, NULL < NULL) without adding
+/// branches to the inner decoder loop. The dummy byte is never dereferenced
+/// because rc_in_ptr == rc_in_end and rc_in_ptr == rc_in_fast_end.
 #define rc_to_local(range_decoder, in_pos, fast_mode_in_required) \
+	static const uint8_t rc_dummy_in = 0; \
 	lzma_range_decoder rc = range_decoder; \
-	const uint8_t *rc_in_ptr = in + (in_pos); \
-	const uint8_t *rc_in_end = in + in_size; \
-	const uint8_t *rc_in_fast_end \
-			= (rc_in_end - rc_in_ptr) <= (fast_mode_in_required) \
+	const size_t rc_in_pos_init = (in_pos); \
+	const size_t rc_in_avail = in_size - rc_in_pos_init; \
+	const uint8_t *const rc_in_start = rc_in_avail > 0 \
+			? in + rc_in_pos_init : &rc_dummy_in; \
+	const uint8_t *rc_in_ptr = rc_in_start; \
+	const uint8_t *const rc_in_end = rc_in_avail > 0 \
+			? in + in_size : &rc_dummy_in; \
+	const uint8_t *const rc_in_fast_end \
+			= rc_in_avail <= (fast_mode_in_required) \
 			? rc_in_ptr \
 			: rc_in_end - (fast_mode_in_required); \
 	(void)rc_in_fast_end; /* Silence a warning with HAVE_SMALL. */ \
@@ -116,11 +128,11 @@ rc_read_init(lzma_range_decoder *rc, const uint8_t *restrict in,
 #define rc_is_fast_allowed() (rc_in_ptr < rc_in_fast_end)
 
 
-/// Stores the local copes back to the range decoder structure.
+/// Stores the local copies back to the range decoder structure.
 #define rc_from_local(range_decoder, in_pos) \
 do { \
 	range_decoder = rc; \
-	in_pos = (size_t)(rc_in_ptr - in); \
+	in_pos += (size_t)(rc_in_ptr - rc_in_start); \
 } while (0)
 
 

@@ -75,6 +75,12 @@ alone_decode(void *coder_ptr, const lzma_allocator *allocator,
 		if (++coder->pos == 4) {
 			if (coder->picky && coder->options.dict_size
 					!= UINT32_MAX) {
+				// Reject dict_size == 0 before subtracting 1;
+				// otherwise 0 - 1 wraps to UINT32_MAX and ++d
+				// wraps back to 0, passing d == dict_size.
+				if (coder->options.dict_size == 0)
+					return LZMA_FORMAT_ERROR;
+
 				// A hack to ditch tons of false positives:
 				// We allow only dictionary sizes that are
 				// 2^n or 2^n + 2^(n-1). LZMA_Alone created

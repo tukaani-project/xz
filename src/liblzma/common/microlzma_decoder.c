@@ -150,10 +150,11 @@ microlzma_decode(void *coder_ptr, const lzma_allocator *allocator,
 		// - We must not get LZMA_STREAM_END because the stream
 		//   shouldn't have EOPM.
 		// - We must use uncomp_size to determine when to
-		//   return LZMA_STREAM_END.
+		//   return LZMA_STREAM_END, without masking errors such as
+		//   LZMA_DATA_ERROR.
 		if (ret == LZMA_STREAM_END)
 			ret = LZMA_DATA_ERROR;
-		else if (coder->uncomp_size == 0)
+		else if (ret == LZMA_OK && coder->uncomp_size == 0)
 			ret = LZMA_STREAM_END;
 	}
 

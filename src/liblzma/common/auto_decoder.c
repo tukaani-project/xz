@@ -86,8 +86,15 @@ auto_decode(void *coder_ptr, const lzma_allocator *allocator,
 				coder->next.coder, allocator,
 				in, in_pos, in_size,
 				out, out_pos, out_size, action);
+
+		// .xz and .lz decoders handle LZMA_CONCATENATED internally
+		// (and .lz allows non-.lz trailing data). Only LZMA_Alone
+		// needs SEQ_FINISH to reject trailing data and wait for
+		// LZMA_FINISH.
 		if (ret != LZMA_STREAM_END
-				|| (coder->flags & LZMA_CONCATENATED) == 0)
+				|| (coder->flags & LZMA_CONCATENATED) == 0
+				|| coder->next.init != (uintptr_t)(
+					&lzma_alone_decoder_init))
 			return ret;
 
 		coder->sequence = SEQ_FINISH;

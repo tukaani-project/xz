@@ -29,10 +29,13 @@ lzma_block_buffer_decode(lzma_block *block, const lzma_allocator *allocator,
 			&block_decoder, allocator, block);
 
 	if (ret == LZMA_OK) {
-		// Save the positions so that we can restore them in case
-		// an error occurs.
+		// Save the positions and sizes so that we can restore them
+		// in case an error occurs.
 		const size_t in_start = *in_pos;
 		const size_t out_start = *out_pos;
+		const lzma_vli orig_compressed_size = block->compressed_size;
+		const lzma_vli orig_uncompressed_size
+				= block->uncompressed_size;
 
 		// Do the actual decoding.
 		ret = block_decoder.code(block_decoder.coder, allocator,
@@ -48,25 +51,62 @@ lzma_block_buffer_decode(lzma_block *block, const lzma_allocator *allocator,
 				assert(*in_pos == in_size
 						|| *out_pos == out_size);
 
-				// If all the input was consumed, then the
-				// input is truncated, even if the output
-				// buffer is also full. This is because
-				// processing the last byte of the Block
-				// never produces output.
-				//
-				// NOTE: This assumption may break when new
-				// filters are added, if the end marker of
-				// the filter doesn't consume at least one
-				// complete byte.
-				if (*in_pos == in_size)
-					ret = LZMA_DATA_ERROR;
-				else
+				if (*in_pos != in_size) {
+					// Since input wasn't consumed
+					// completely, the output buffer
+					// became full and is too small.
 					ret = LZMA_BUF_ERROR;
+
+				} else if (*out_pos != out_size) {
+					// Since output didn't become full,
+					// the input has to be truncated.
+					ret = LZMA_DATA_ERROR;
+
+				} else {
+					// All the input was consumed and
+					// output buffer is full. Some filters
+					// (e.g. BCJ) buffer data internally
+					// and can consume the end of the
+					// Block (when Check is LZMA_CHECK_NONE
+					// and there is no Block Padding) while
+					// still holding output bytes. Try
+					// decoding one more byte to tell apart
+					// a completed Block, a too small
+					// output buffer, and corrupt or
+					// truncated input.
+					uint8_t tmp[1];
+					size_t tmp_pos = 0;
+					const lzma_ret tmp_ret
+							= block_decoder.code(
+							block_decoder.coder,
+							allocator,
+							in, in_pos, in_size,
+							tmp, &tmp_pos, 1,
+							LZMA_FINISH);
+
+					if (tmp_ret == LZMA_STREAM_END
+							&& tmp_pos == 0) {
+						ret = LZMA_OK;
+					} else if (tmp_ret != LZMA_OK
+							&& tmp_ret
+							!= LZMA_STREAM_END) {
+						ret = tmp_ret;
+					} else if (tmp_pos == 1) {
+						ret = LZMA_BUF_ERROR;
+					} else {
+						ret = LZMA_DATA_ERROR;
+					}
+				}
 			}
 
-			// Restore the positions.
-			*in_pos = in_start;
-			*out_pos = out_start;
+			if (ret != LZMA_OK) {
+				// Restore the positions and sizes.
+				*in_pos = in_start;
+				*out_pos = out_start;
+				block->compressed_size = orig_compressed_size;
+				block->uncompressed_size
+						= orig_uncompressed_size;
+			}
 		}
 	}
 

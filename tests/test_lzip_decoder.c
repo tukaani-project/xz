@@ -446,6 +446,142 @@ test_invalid_memlimit(void)
 
 	lzma_end(&strm);
 }
+
+
+static void
+auto_trailing_helper(const char *src, const uint32_t expected_data_checksum,
+		const uint32_t expected_trailing_checksum,
+		const lzma_action action, const bool one_byte_at_a_time)
+{
+	size_t file_size;
+	uint8_t *data = tuktest_file_from_srcdir(src, &file_size);
+
+	lzma_stream strm = LZMA_STREAM_INIT;
+	assert_lzma_ret(lzma_auto_decoder(&strm, MEMLIMIT,
+			LZMA_CONCATENATED), LZMA_OK);
+
+	uint8_t output_buffer[DECODE_CHUNK_SIZE];
+	uint32_t checksum = 0;
+
+	strm.next_in = data;
+	strm.next_out = output_buffer;
+	strm.avail_out = sizeof(output_buffer);
+
+	lzma_ret ret = LZMA_OK;
+	if (one_byte_at_a_time) {
+		size_t pos = 0;
+		while (ret == LZMA_OK) {
+			assert_uint(pos, <, file_size);
+			strm.next_in = data + pos;
+			strm.avail_in = 1;
+			ret = lzma_code(&strm, action);
+			pos += 1 - strm.avail_in;
+
+			if (strm.avail_out == 0) {
+				checksum = lzma_crc32(output_buffer,
+						(size_t)(strm.next_out
+							- output_buffer),
+						checksum);
+				strm.next_out = output_buffer;
+				strm.avail_out = sizeof(output_buffer);
+			}
+		}
+
+		assert_lzma_ret(ret, LZMA_STREAM_END);
+		assert_uint(pos, <, file_size);
+
+		checksum = lzma_crc32(output_buffer,
+				(size_t)(strm.next_out - output_buffer),
+				checksum);
+		assert_uint_eq(checksum, expected_data_checksum);
+
+		const uint32_t trail_crc = lzma_crc32(
+				data + pos, file_size - pos, 0);
+		assert_uint_eq(trail_crc, expected_trailing_checksum);
+	} else {
+		strm.avail_in = file_size;
+		while (ret == LZMA_OK) {
+			ret = lzma_code(&strm, action);
+			if (strm.avail_out == 0) {
+				checksum = lzma_crc32(output_buffer,
+						(size_t)(strm.next_out
+							- output_buffer),
+						checksum);
+				strm.next_out = output_buffer;
+				strm.avail_out = sizeof(output_buffer);
+			}
+		}
+
+		assert_lzma_ret(ret, LZMA_STREAM_END);
+		assert_uint(strm.total_in, <, file_size);
+
+		checksum = lzma_crc32(output_buffer,
+				(size_t)(strm.next_out - output_buffer),
+				checksum);
+		assert_uint_eq(checksum, expected_data_checksum);
+
+		// Trailing non-.lz data must remain unread at strm.next_in.
+		const uint32_t trail_crc = lzma_crc32(
+				strm.next_in, strm.avail_in, 0);
+		assert_uint_eq(trail_crc, expected_trailing_checksum);
+	}
+
+	lzma_end(&strm);
+}
+
+
+static void
+test_auto_decoder_trailing(void)
+{
+	static const char *const files[] = {
+		"files/good-1-v0-trailing-1.lz",
+		"files/good-1-v1-trailing-1.lz",
+		"files/good-1-v1-trailing-2.lz",
+	};
+
+	for (size_t i = 0; i < ARRAY_SIZE(files); ++i) {
+		auto_trailing_helper(files[i], hello_world_crc,
+				trailing_garbage_crc, LZMA_RUN, false);
+		auto_trailing_helper(files[i], hello_world_crc,
+				trailing_garbage_crc, LZMA_FINISH, false);
+		auto_trailing_helper(files[i], hello_world_crc,
+				trailing_garbage_crc, LZMA_RUN, true);
+	}
+}
+
+
+static void
+test_auto_decoder_concatenated(void)
+{
+	size_t file_size;
+	uint8_t *data = tuktest_file_from_srcdir("files/good-2-v0-v1.lz",
+			&file_size);
+
+	lzma_stream strm = LZMA_STREAM_INIT;
+	assert_lzma_ret(lzma_auto_decoder(&strm, MEMLIMIT,
+			LZMA_CONCATENATED), LZMA_OK);
+
+	uint8_t output_buffer[DECODE_CHUNK_SIZE];
+	strm.next_in = data;
+	strm.avail_in = file_size;
+	strm.next_out = output_buffer;
+	strm.avail_out = sizeof(output_buffer);
+
+	// Without trailing non-.lz data, LZMA_RUN must wait for LZMA_FINISH.
+	assert_lzma_ret(lzma_code(&strm, LZMA_RUN), LZMA_OK);
+	assert_uint_eq(strm.avail_in, 0);
+
+	// Drain/finish with next_in == NULL, avail_in == 0.
+	strm.next_in = NULL;
+	assert_lzma_ret(lzma_code(&strm, LZMA_FINISH), LZMA_STREAM_END);
+	assert_uint_eq(strm.total_in, file_size);
+
+	const uint32_t checksum = lzma_crc32(output_buffer,
+			(size_t)strm.total_out, 0);
+	assert_uint_eq(checksum, hello_world_crc);
+
+	lzma_end(&strm);
+}
 #endif
 
 
@@ -470,6 +606,8 @@ main(int argc, char **argv)
 	tuktest_run(test_invalid_uncomp_size);
 	tuktest_run(test_invalid_member_size);
 	tuktest_run(test_invalid_memlimit);
+	tuktest_run(test_auto_decoder_trailing);
+	tuktest_run(test_auto_decoder_concatenated);
 	return tuktest_end();
 #endif
 }

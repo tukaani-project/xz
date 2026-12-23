@@ -535,6 +535,147 @@ test_decode_bad_lzma_properties(void)
 
 	lzma_end(&strm);
 }
+
+
+static void
+test_decode_error_not_masked(void)
+{
+	// Case 1: uncomp_size == 0 with uncomp_size_is_exact == false on a
+	// corrupt stream whose first LZMA symbol is an invalid match on an
+	// empty dictionary. Must return LZMA_DATA_ERROR, not LZMA_STREAM_END.
+	uint8_t bad[16];
+	bad[0] = (uint8_t)~0x5DU; // lc=3, lp=0, pb=2
+	memset(bad + 1, 0xFF, sizeof(bad) - 1);
+
+	uint8_t output[BUFFER_SIZE];
+	lzma_stream strm = LZMA_STREAM_INIT;
+	assert_lzma_ret(lzma_microlzma_decoder(&strm, sizeof(bad), 0, false,
+			LZMA_DICT_SIZE_MIN), LZMA_OK);
+
+	strm.next_in = bad;
+	strm.avail_in = sizeof(bad);
+	strm.next_out = output;
+	strm.avail_out = sizeof(output);
+	assert_lzma_ret(lzma_code(&strm, LZMA_RUN), LZMA_DATA_ERROR);
+
+	// Case 2: uncomp_size == 0 with uncomp_size_is_exact == false on a
+	// valid stream must still succeed with LZMA_STREAM_END and 0 output.
+	assert_lzma_ret(lzma_microlzma_decoder(&strm,
+			goodbye_world_encoded_size, 0, false,
+			LZMA_DICT_SIZE_DEFAULT), LZMA_OK);
+
+	strm.next_in = goodbye_world_encoded;
+	strm.avail_in = goodbye_world_encoded_size;
+	strm.next_out = output;
+	strm.avail_out = sizeof(output);
+	assert_lzma_ret(lzma_code(&strm, LZMA_RUN), LZMA_STREAM_END);
+	assert_uint_eq(strm.total_out, 0);
+
+	// Case 3: Non-zero uncomp_size with uncomp_size_is_exact == false
+	// where the stream becomes corrupt immediately after uncomp_size
+	// bytes have been produced in the same lzma_code() call.
+	uint8_t plain[100];
+	for (size_t i = 0; i < sizeof(plain); ++i)
+		plain[i] = (uint8_t)(i * 7 + 3);
+
+	uint8_t *comp = NULL;
+	const size_t comp_size = basic_microlzma_encode(
+			plain, sizeof(plain), &comp);
+	assert_uint(comp_size, >, 5);
+
+	uint8_t corrupt[256];
+	assert_uint(comp_size, <=, sizeof(corrupt));
+	memcpy(corrupt, comp, 5);
+	memset(corrupt + 5, 0xFF, sizeof(corrupt) - 5);
+
+	assert_lzma_ret(lzma_microlzma_decoder(&strm, sizeof(corrupt), 5,
+			false, LZMA_DICT_SIZE_DEFAULT), LZMA_OK);
+
+	strm.next_in = corrupt;
+	strm.avail_in = sizeof(corrupt);
+	strm.next_out = output;
+	strm.avail_out = sizeof(output);
+	assert_lzma_ret(lzma_code(&strm, LZMA_RUN), LZMA_DATA_ERROR);
+
+	// Case 4: Valid partial decode with uncomp_size_is_exact == false
+	// must still return LZMA_STREAM_END with exact prefix output.
+	assert_lzma_ret(lzma_microlzma_decoder(&strm, comp_size, 5, false,
+			LZMA_DICT_SIZE_DEFAULT), LZMA_OK);
+
+	strm.next_in = comp;
+	strm.avail_in = comp_size;
+	strm.next_out = output;
+	strm.avail_out = sizeof(output);
+	assert_lzma_ret(lzma_code(&strm, LZMA_RUN), LZMA_STREAM_END);
+	assert_uint_eq(strm.total_out, 5);
+	assert_array_eq(output, plain, 5);
+
+	lzma_end(&strm);
+}
+
+
+static void
+test_decode_null_in_drain(void)
+{
+	// Compress a repetitive buffer so all compressed bytes are consumed
+	// while substantial decoded output still remains to be drained across
+	// small output buffers with next_in == NULL and avail_in == 0.
+	uint8_t plain[256];
+	memset(plain, 0x41, sizeof(plain));
+
+	uint8_t *comp = NULL;
+	const size_t comp_size = basic_microlzma_encode(
+			plain, sizeof(plain), &comp);
+
+	lzma_stream strm = LZMA_STREAM_INIT;
+	for (unsigned exact = 0; exact <= 1; ++exact) {
+		assert_lzma_ret(lzma_microlzma_decoder(&strm, comp_size,
+				sizeof(plain), exact != 0,
+				LZMA_DICT_SIZE_DEFAULT), LZMA_OK);
+
+		uint8_t output[sizeof(plain)];
+		strm.next_in = comp;
+		strm.avail_in = comp_size;
+		strm.next_out = output;
+		strm.avail_out = 4;
+
+		lzma_ret ret = lzma_code(&strm, LZMA_RUN);
+		assert_lzma_ret(ret, LZMA_OK);
+
+		// Explicitly drain buffered match output with next_in == NULL
+		// and avail_in == 0 while saving any remaining input bytes.
+		const uint8_t *saved_in = strm.next_in;
+		size_t saved_avail = strm.avail_in;
+
+		strm.next_in = NULL;
+		strm.avail_in = 0;
+		strm.avail_out = 4;
+		ret = lzma_code(&strm, LZMA_RUN);
+		assert_lzma_ret(ret, LZMA_OK);
+		assert_uint(strm.total_out, >, 4);
+
+		// Restore remaining input (if any) and finish decoding,
+		// switching back to next_in == NULL once input is exhausted.
+		strm.next_in = saved_avail > 0 ? saved_in : NULL;
+		strm.avail_in = saved_avail;
+
+		while (ret == LZMA_OK) {
+			if (strm.avail_in == 0)
+				strm.next_in = NULL;
+
+			const size_t left = sizeof(output)
+					- (size_t)strm.total_out;
+			strm.avail_out = left < 4 ? left : 4;
+			ret = lzma_code(&strm, LZMA_RUN);
+		}
+
+		assert_lzma_ret(ret, LZMA_STREAM_END);
+		assert_uint_eq(strm.total_out, sizeof(plain));
+		assert_array_eq(output, plain, sizeof(plain));
+	}
+
+	lzma_end(&strm);
+}
 #endif
 
 
@@ -561,6 +702,8 @@ main(int argc, char **argv)
 	tuktest_run(test_decode_uncomp_size_wrong);
 	tuktest_run(test_decode_comp_size_wrong);
 	tuktest_run(test_decode_bad_lzma_properties);
+	tuktest_run(test_decode_error_not_masked);
+	tuktest_run(test_decode_null_in_drain);
 #	endif
 
 	return tuktest_end();

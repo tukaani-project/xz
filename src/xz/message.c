@@ -420,8 +420,14 @@ progress_remaining(uint64_t in_pos, uint64_t elapsed)
 	// Calculate the estimate. Don't give an estimate of zero seconds,
 	// since it is possible that all the input has been already passed
 	// to the library, but there is still quite a bit of output pending.
-	uint32_t remaining = (uint32_t)((double)(expected_in_size - in_pos)
-			* ((double)(elapsed) / 1000.0) / (double)(in_pos));
+	// Check the upper limit before casting to uint32_t to avoid
+	// undefined behavior if the estimate exceeds UINT32_MAX.
+	const double remaining_double = (double)(expected_in_size - in_pos)
+			* ((double)(elapsed) / 1000.0) / (double)(in_pos);
+	if (remaining_double > (double)(999 * 24 * 3600))
+		return "";
+
+	uint32_t remaining = (uint32_t)remaining_double;
 	if (remaining < 1)
 		remaining = 1;
 
@@ -472,15 +478,12 @@ progress_remaining(uint64_t in_pos, uint64_t elapsed)
 		snprintf(buf, sizeof(buf), "%" PRIu32 " d %" PRIu32 " h",
 				remaining / 24, remaining % 24);
 
-	} else if (remaining <= 999 * 24 * 3600) {
+	} else {
 		// A maximum of 999 days remaining. ;-)
 		// Round up to the next multiple of a day.
+		assert(remaining <= 999 * 24 * 3600);
 		remaining = (remaining + 24 * 3600 - 1) / (24 * 3600);
 		snprintf(buf, sizeof(buf), "%" PRIu32 " d", remaining);
-
-	} else {
-		// The estimated remaining time is too big. Don't show it.
-		return "";
 	}
 
 	return buf;

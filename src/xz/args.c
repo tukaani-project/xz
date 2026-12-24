@@ -106,6 +106,19 @@ parse_block_list(const char *str_const)
 		if (p != NULL)
 			*p = '\0';
 
+		if (str[0] == '\0') {
+			// There is no string, that is, a comma follows
+			// another comma. Use the previous value.
+			//
+			// NOTE: We checked earlier that the first char
+			// of the whole list cannot be a comma.
+			assert(i > 0);
+			opt_block_list[i] = opt_block_list[i - 1];
+			if (p != NULL)
+				str = p + 1;
+			continue;
+		}
+
 		// Use the default filter chain unless overridden.
 		opt_block_list[i].chain_num = 0;
 
@@ -143,36 +156,26 @@ parse_block_list(const char *str_const)
 			block_list_chain_mask |= 1U << 0;
 		}
 
-		if (str[0] == '\0') {
-			// There is no string, that is, a comma follows
-			// another comma. Use the previous value.
-			//
-			// NOTE: We checked earlier that the first char
-			// of the whole list cannot be a comma.
-			assert(i > 0);
-			opt_block_list[i] = opt_block_list[i - 1];
-		} else {
-			opt_block_list[i].size = str_to_uint64("block-list",
-					str, 0, UINT64_MAX);
+		opt_block_list[i].size = str_to_uint64("block-list",
+				str, 0, UINT64_MAX);
 
-			// Zero indicates no more new Blocks.
-			if (opt_block_list[i].size == 0) {
-				if (i + 1 != count)
-					message_fatal(_("0 can only be used "
-							"as the last element "
-							"in --block-list"));
+		// Zero indicates no more new Blocks.
+		if (opt_block_list[i].size == 0) {
+			if (i + 1 != count)
+				message_fatal(_("0 can only be used "
+						"as the last element "
+						"in --block-list"));
 
-				opt_block_list[i].size = UINT64_MAX;
-			}
-
-			// Remember the largest Block size in the list.
-			//
-			// NOTE: Do this after handling the special value 0
-			// because when 0 is used, we don't want to reduce
-			// the Block size of the multithreaded encoder.
-			if (block_list_largest < opt_block_list[i].size)
-				block_list_largest = opt_block_list[i].size;
+			opt_block_list[i].size = UINT64_MAX;
 		}
+
+		// Remember the largest Block size in the list.
+		//
+		// NOTE: Do this after handling the special value 0
+		// because when 0 is used, we don't want to reduce
+		// the Block size of the multithreaded encoder.
+		if (block_list_largest < opt_block_list[i].size)
+			block_list_largest = opt_block_list[i].size;
 
 		// Be standards compliant: p + 1 is undefined behavior
 		// if p == NULL. That occurs on the last iteration of

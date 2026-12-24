@@ -133,11 +133,11 @@ coder_set_extreme(void)
 extern void
 coder_add_filter(lzma_vli id, void *options)
 {
-	if (filters_count == LZMA_FILTERS_MAX)
-		message_fatal(_("Maximum number of filters is four"));
-
 	if (string_to_filter_used)
 		forget_filter_chain();
+
+	if (filters_count == LZMA_FILTERS_MAX)
+		message_fatal(_("Maximum number of filters is four"));
 
 	chains[0][filters_count].id = id;
 	chains[0][filters_count].options = options;

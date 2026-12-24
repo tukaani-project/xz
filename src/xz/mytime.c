@@ -157,7 +157,9 @@ mytime_get_elapsed(void)
 extern void
 mytime_set_flush_time(void)
 {
-	next_flush = mytime_now() + opt_flush_timeout;
+	const uint64_t now = mytime_now();
+	next_flush = UINT64_MAX - now < opt_flush_timeout
+			? UINT64_MAX : now + opt_flush_timeout;
 	return;
 }
 

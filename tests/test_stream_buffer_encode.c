@@ -268,6 +268,151 @@ test_stream_buffer_encode(void)
 }
 
 
+static void
+test_stream_buffer_encode_empty(void)
+{
+#ifndef HAVE_ENCODER_LZMA2
+	assert_skip("LZMA2 encoder support is disabled");
+#else
+	uint8_t out[128] = { 0 };
+	size_t out_pos = 0;
+
+	lzma_options_lzma opt_lzma2;
+	assert_false(lzma_lzma_preset(&opt_lzma2, PRESET));
+
+	lzma_filter valid_filters[] = {
+		{ LZMA_FILTER_LZMA2, &opt_lzma2 },
+		{ LZMA_VLI_UNKNOWN, NULL },
+	};
+
+	// Valid filters with empty input (both NULL and non-NULL in).
+	assert_lzma_ret(lzma_stream_buffer_encode(
+			valid_filters, LZMA_CHECK_CRC32, NULL,
+			NULL, 0, out, &out_pos, sizeof(out)), LZMA_OK);
+	assert_uint(out_pos, >, 2 * LZMA_STREAM_HEADER_SIZE);
+	decompress_and_compare(out, out_pos, compressible, 0);
+
+	out_pos = 0;
+	assert_lzma_ret(lzma_stream_buffer_encode(
+			valid_filters, LZMA_CHECK_CRC32, NULL,
+			compressible, 0, out, &out_pos, sizeof(out)), LZMA_OK);
+	assert_uint(out_pos, >, 2 * LZMA_STREAM_HEADER_SIZE);
+	decompress_and_compare(out, out_pos, compressible, 0);
+
+	// Empty filter chain must be rejected even with in_size == 0.
+	lzma_filter empty_filters[] = {
+		{ LZMA_VLI_UNKNOWN, NULL },
+	};
+	out_pos = 3;
+	assert_lzma_ret(lzma_stream_buffer_encode(
+			empty_filters, LZMA_CHECK_CRC32, NULL,
+			NULL, 0, out, &out_pos, sizeof(out)), LZMA_PROG_ERROR);
+	assert_uint_eq(out_pos, 3);
+
+	// More than LZMA_FILTERS_MAX filters must be rejected.
+	lzma_filter too_many_filters[] = {
+		{ LZMA_FILTER_LZMA2, &opt_lzma2 },
+		{ LZMA_FILTER_LZMA2, &opt_lzma2 },
+		{ LZMA_FILTER_LZMA2, &opt_lzma2 },
+		{ LZMA_FILTER_LZMA2, &opt_lzma2 },
+		{ LZMA_FILTER_LZMA2, &opt_lzma2 },
+		{ LZMA_VLI_UNKNOWN, NULL },
+	};
+	assert_lzma_ret(lzma_stream_buffer_encode(
+			too_many_filters, LZMA_CHECK_CRC32, NULL,
+			NULL, 0, out, &out_pos, sizeof(out)), LZMA_PROG_ERROR);
+	assert_uint_eq(out_pos, 3);
+
+	// Non-.xz filter (LZMA1) must be rejected.
+	lzma_filter lzma1_filters[] = {
+		{ LZMA_FILTER_LZMA1, &opt_lzma2 },
+		{ LZMA_VLI_UNKNOWN, NULL },
+	};
+	assert_lzma_ret(lzma_stream_buffer_encode(
+			lzma1_filters, LZMA_CHECK_CRC32, NULL,
+			NULL, 0, out, &out_pos, sizeof(out)), LZMA_PROG_ERROR);
+	assert_uint_eq(out_pos, 3);
+
+	// Unknown filter ID must be rejected.
+	lzma_filter unknown_filters[] = {
+		{ 5555, NULL },
+		{ LZMA_VLI_UNKNOWN, NULL },
+	};
+	assert_lzma_ret(lzma_stream_buffer_encode(
+			unknown_filters, LZMA_CHECK_CRC32, NULL,
+			NULL, 0, out, &out_pos, sizeof(out)),
+			LZMA_OPTIONS_ERROR);
+	assert_uint_eq(out_pos, 3);
+
+	// Invalid filter options (dict_size = 0) must be rejected.
+	lzma_options_lzma bad_opt = opt_lzma2;
+	bad_opt.dict_size = 0;
+	lzma_filter bad_opt_filters[] = {
+		{ LZMA_FILTER_LZMA2, &bad_opt },
+		{ LZMA_VLI_UNKNOWN, NULL },
+	};
+	assert_lzma_ret(lzma_stream_buffer_encode(
+			bad_opt_filters, LZMA_CHECK_CRC32, NULL,
+			NULL, 0, out, &out_pos, sizeof(out)),
+			LZMA_OPTIONS_ERROR);
+	assert_uint_eq(out_pos, 3);
+
+	// LZMA2 with NULL options must return LZMA_PROG_ERROR (matching
+	// in_size > 0) without dereferencing NULL.
+	lzma_filter lzma2_null_opt[] = {
+		{ LZMA_FILTER_LZMA2, NULL },
+		{ LZMA_VLI_UNKNOWN, NULL },
+	};
+	assert_lzma_ret(lzma_stream_buffer_encode(
+			lzma2_null_opt, LZMA_CHECK_CRC32, NULL,
+			NULL, 0, out, &out_pos, sizeof(out)),
+			LZMA_PROG_ERROR);
+	assert_uint_eq(out_pos, 3);
+
+	// Invalid chain order with LZMA2(NULL) followed by LZMA2 must be
+	// rejected with LZMA_OPTIONS_ERROR by lzma_validate_chain().
+	lzma_filter lzma2_twice[] = {
+		{ LZMA_FILTER_LZMA2, NULL },
+		{ LZMA_FILTER_LZMA2, &opt_lzma2 },
+		{ LZMA_VLI_UNKNOWN, NULL },
+	};
+	assert_lzma_ret(lzma_stream_buffer_encode(
+			lzma2_twice, LZMA_CHECK_CRC32, NULL,
+			NULL, 0, out, &out_pos, sizeof(out)),
+			LZMA_OPTIONS_ERROR);
+	assert_uint_eq(out_pos, 3);
+
+#	ifdef HAVE_ENCODER_DELTA
+	// Invalid filter chain order (Delta alone without LZMA2) must be
+	// rejected even when in_size == 0.
+	lzma_options_delta opt_delta = { .dist = 1 };
+	lzma_filter delta_only[] = {
+		{ LZMA_FILTER_DELTA, &opt_delta },
+		{ LZMA_VLI_UNKNOWN, NULL },
+	};
+	assert_lzma_ret(lzma_stream_buffer_encode(
+			delta_only, LZMA_CHECK_CRC32, NULL,
+			NULL, 0, out, &out_pos, sizeof(out)),
+			LZMA_OPTIONS_ERROR);
+	assert_uint_eq(out_pos, 3);
+
+	// Delta with NULL options followed by LZMA2 must return
+	// LZMA_OPTIONS_ERROR (matching in_size > 0).
+	lzma_filter delta_null_opt[] = {
+		{ LZMA_FILTER_DELTA, NULL },
+		{ LZMA_FILTER_LZMA2, &opt_lzma2 },
+		{ LZMA_VLI_UNKNOWN, NULL },
+	};
+	assert_lzma_ret(lzma_stream_buffer_encode(
+			delta_null_opt, LZMA_CHECK_CRC32, NULL,
+			NULL, 0, out, &out_pos, sizeof(out)),
+			LZMA_OPTIONS_ERROR);
+	assert_uint_eq(out_pos, 3);
+#	endif
+#endif
+}
+
+
 extern int
 main(int argc, char **argv)
 {
@@ -277,6 +422,7 @@ main(int argc, char **argv)
 	tuktest_run(test_easy_encoder_memusage);
 	tuktest_run(test_easy_buffer_encode);
 	tuktest_run(test_stream_buffer_encode);
+	tuktest_run(test_stream_buffer_encode_empty);
 
 	return tuktest_end();
 }

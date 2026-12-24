@@ -10,6 +10,7 @@
 ///////////////////////////////////////////////////////////////////////////////
 
 #include "common.h"
+#include "filter_common.h"
 #include "index.h"
 
 
@@ -89,12 +90,30 @@ lzma_stream_buffer_encode(lzma_filter *filters, lzma_check check,
 	lzma_block block = {
 		.version = 0,
 		.check = check,
+		.compressed_size = LZMA_VLI_UNKNOWN,
+		.uncompressed_size = LZMA_VLI_UNKNOWN,
 		.filters = filters,
 	};
 
-	if (in_size > 0)
+	if (in_size > 0) {
 		return_if_error(lzma_block_buffer_encode(&block, allocator,
 				in, in_size, out, &out_pos, out_size));
+	} else {
+		// Even with empty input, validate the filter chain so that
+		// invalid or unsupported filters are rejected consistently
+		// with non-empty input and lzma_stream_encoder().
+		return_if_error(lzma_block_header_size(&block));
+
+		size_t count;
+		return_if_error(lzma_validate_chain(filters, &count));
+
+		if (filters[count - 1].id == LZMA_FILTER_LZMA2
+				&& filters[count - 1].options == NULL)
+			return LZMA_PROG_ERROR;
+
+		if (lzma_raw_encoder_memusage(filters) == UINT64_MAX)
+			return LZMA_OPTIONS_ERROR;
+	}
 
 	// Index
 	{

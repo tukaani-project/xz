@@ -246,6 +246,11 @@ lzma_lz_decoder_init(lzma_next_coder *next, const lzma_allocator *allocator,
 	return_if_error(lz_init(&coder->lz, allocator,
 			filters[0].id, filters[0].options, &lz_options));
 
+	// Remember the unrounded dictionary size for preset dictionary
+	// truncation so that we never copy more than dict_size bytes even
+	// if dict_size is increased or rounded up below.
+	const size_t orig_dict_size = lz_options.dict_size;
+
 	// If the dictionary size is very small, increase it to 4096 bytes.
 	// This is to prevent constant wrapping of the dictionary, which
 	// would slow things down. The downside is that since we don't check
@@ -304,15 +309,18 @@ lzma_lz_decoder_init(lzma_next_coder *next, const lzma_allocator *allocator,
 		// If the preset dictionary is bigger than the actual
 		// dictionary, copy only the tail.
 		const size_t copy_size = my_min(lz_options.preset_dict_size,
-				lz_options.dict_size);
-		const size_t offset = lz_options.preset_dict_size - copy_size;
-		memcpy(coder->dict.buf + coder->dict.pos,
-				lz_options.preset_dict + offset,
-				copy_size);
+				orig_dict_size);
+		if (copy_size > 0) {
+			const size_t offset = lz_options.preset_dict_size
+					- copy_size;
+			memcpy(coder->dict.buf + coder->dict.pos,
+					lz_options.preset_dict + offset,
+					copy_size);
 
-		// dict.pos isn't zero after lz_decoder_reset().
-		coder->dict.pos += copy_size;
-		coder->dict.full = copy_size;
+			// dict.pos isn't zero after lz_decoder_reset().
+			coder->dict.pos += copy_size;
+			coder->dict.full = copy_size;
+		}
 	}
 
 	// Miscellaneous initializations

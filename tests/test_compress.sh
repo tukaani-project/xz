@@ -163,4 +163,46 @@ test_filter ARM64 arm64
 test_filter SPARC sparc
 test_filter RISCV riscv
 
+# Run CLI option edge-case tests once (with compress_generated_abc).
+case $FILE in
+	compress_generated_abc)
+		# Empty repeat entries (,,) in --block-list must inherit
+		# the previous entry's filter chain rather than enabling
+		# the unused default filter chain 0.
+		test_xz -9 --memlimit-compress=4MiB --no-adjust \
+			--filters1='lzma2:dict=64KiB,nice=32,mode=fast' \
+			--block-list=1:100,,1:100
+
+		# An old-style filter option after a 4-filter --filters
+		# chain must reset the chain before checking the 4-filter
+		# limit.
+		if test ! -f ../config.h \
+				|| grep 'define HAVE_ENCODER_DELTA[ 1]*$' \
+					../config.h > /dev/null ; then
+			F4='delta delta delta'
+			test_xz --filters="$F4 lzma2:dict=64KiB,nice=32" \
+				--lzma2=dict=64KiB,nice=32,mode=fast
+		fi
+
+		# --flush-timeout=max must not overflow uint64_t and flush
+		# immediately on non-blocking reads.
+		TMP_FT1="tmp_ft1_$FILE"
+		TMP_FT2="tmp_ft2_$FILE"
+		rm -f "$TMP_FT1" "$TMP_FT2"
+		trap 'rm -f "$TMP_COMP" "$TMP_UNCOMP" "$TMP_FT1" "$TMP_FT2"' 0
+		(printf 'hellohellohello'; sleep 1; printf 'hellohellohello') \
+			| $XZ -0 --flush-timeout=60000 -c > "$TMP_FT1" \
+			|| exit 1
+		(printf 'hellohellohello'; sleep 1; printf 'hellohellohello') \
+			| $XZ -0 --flush-timeout=max -c > "$TMP_FT2" \
+			|| exit 1
+		if cmp "$TMP_FT1" "$TMP_FT2" ; then
+			:
+		else
+			echo "--flush-timeout=max differed from 60000"
+			exit 1
+		fi
+		;;
+esac
+
 exit 0

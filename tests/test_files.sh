@@ -159,6 +159,25 @@ do
 	fi
 done
 
+# Test that xz -lvv rejects Blocks with invalid filter chains instead of
+# propagating UINT64_MAX from lzma_raw_decoder_memusage() as memory usage.
+if test -n "$XZ"; then
+	for I in \
+		"$srcdir/files/unsupported-filter_flags-2.xz" \
+		"$srcdir/files/unsupported-filter_flags-3.xz"
+	do
+		if "$XZ" -lvv "$I" > /dev/null 2>&1; then
+			echo "Unsupported file succeeded with xz -lvv: $I"
+			exit 1
+		fi
+
+		if "$XZ" --robot -lvv "$I" > /dev/null 2>&1; then
+			echo "Unsupported file succeeded (robot -lvv): $I"
+			exit 1
+		fi
+	done
+fi
+
 # Test that this passes with --no-warn (-Q).
 I="$srcdir/files/unsupported-check.xz"
 if test -z "$XZ" || "$XZ" -dcqQ "$I" > /dev/null; then

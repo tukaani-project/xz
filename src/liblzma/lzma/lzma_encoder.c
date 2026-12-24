@@ -475,7 +475,7 @@ is_options_valid(const lzma_options_lzma *options)
 {
 	// Validate some of the options. LZ encoder validates nice_len too
 	// but we need a valid value here earlier.
-	return is_lclppb_valid(options)
+	return options != NULL && is_lclppb_valid(options)
 			&& options->nice_len >= MATCH_LEN_MIN
 			&& options->nice_len <= MATCH_LEN_MAX
 			&& (options->mode == LZMA_MODE_FAST

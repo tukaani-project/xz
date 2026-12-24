@@ -1962,6 +1962,103 @@ test_huge_number_of_records(void)
 }
 
 
+static void
+test_iter_append_after_empty_stream(void)
+{
+	// Single empty Stream visited with ANY, then 1 Block appended.
+	lzma_index *idx = lzma_index_init(NULL);
+	assert_true(idx != NULL);
+
+	lzma_index_iter iter;
+	lzma_index_iter_init(&iter, idx);
+
+	assert_false(lzma_index_iter_next(&iter, LZMA_INDEX_ITER_ANY));
+	assert_uint_eq(iter.stream.number, 1);
+	assert_uint_eq(iter.stream.block_count, 0);
+
+	assert_lzma_ret(lzma_index_append(idx, NULL, 12, 100), LZMA_OK);
+	assert_false(lzma_index_iter_next(&iter, LZMA_INDEX_ITER_ANY));
+	assert_uint_eq(iter.stream.number, 1);
+	assert_uint_eq(iter.stream.block_count, 1);
+	assert_uint_eq(iter.block.number_in_stream, 1);
+	assert_uint_eq(iter.block.unpadded_size, 12);
+	assert_uint_eq(iter.block.uncompressed_size, 100);
+	assert_true(lzma_index_iter_next(&iter, LZMA_INDEX_ITER_ANY));
+
+	lzma_index_end(idx, NULL);
+
+	// Single empty Stream visited with ANY, then 2 Blocks appended:
+	// neither Block may be skipped.
+	idx = lzma_index_init(NULL);
+	assert_true(idx != NULL);
+	lzma_index_iter_init(&iter, idx);
+	assert_false(lzma_index_iter_next(&iter, LZMA_INDEX_ITER_ANY));
+
+	assert_lzma_ret(lzma_index_append(idx, NULL, 12, 100), LZMA_OK);
+	assert_lzma_ret(lzma_index_append(idx, NULL, 16, 200), LZMA_OK);
+
+	assert_false(lzma_index_iter_next(&iter, LZMA_INDEX_ITER_ANY));
+	assert_uint_eq(iter.block.number_in_stream, 1);
+	assert_uint_eq(iter.block.uncompressed_size, 100);
+
+	assert_false(lzma_index_iter_next(&iter, LZMA_INDEX_ITER_ANY));
+	assert_uint_eq(iter.block.number_in_stream, 2);
+	assert_uint_eq(iter.block.uncompressed_size, 200);
+
+	assert_true(lzma_index_iter_next(&iter, LZMA_INDEX_ITER_ANY));
+	lzma_index_end(idx, NULL);
+
+	// Empty Stream visited with STREAM, then Blocks appended:
+	// STREAM skips them, while BLOCK and NONEMPTY_BLOCK visit them.
+	idx = lzma_index_init(NULL);
+	assert_true(idx != NULL);
+	lzma_index_iter_init(&iter, idx);
+	assert_false(lzma_index_iter_next(&iter, LZMA_INDEX_ITER_STREAM));
+
+	assert_lzma_ret(lzma_index_append(idx, NULL, 12, 0), LZMA_OK);
+	assert_true(lzma_index_iter_next(&iter, LZMA_INDEX_ITER_STREAM));
+	assert_true(lzma_index_iter_next(
+			&iter, LZMA_INDEX_ITER_NONEMPTY_BLOCK));
+
+	assert_lzma_ret(lzma_index_append(idx, NULL, 16, 50), LZMA_OK);
+	assert_false(lzma_index_iter_next(
+			&iter, LZMA_INDEX_ITER_NONEMPTY_BLOCK));
+	assert_uint_eq(iter.block.number_in_stream, 2);
+	assert_uint_eq(iter.block.uncompressed_size, 50);
+	assert_true(lzma_index_iter_next(
+			&iter, LZMA_INDEX_ITER_NONEMPTY_BLOCK));
+
+	lzma_index_end(idx, NULL);
+
+	// Multi-Stream Index ending with an empty Stream: appending a Block
+	// after visiting the empty Stream must visit the appended Block.
+	idx = lzma_index_init(NULL);
+	assert_true(idx != NULL);
+	assert_lzma_ret(lzma_index_append(idx, NULL, 12, 10), LZMA_OK);
+
+	lzma_index *second = lzma_index_init(NULL);
+	assert_true(second != NULL);
+	assert_lzma_ret(lzma_index_cat(idx, second, NULL), LZMA_OK);
+
+	lzma_index_iter_init(&iter, idx);
+	assert_false(lzma_index_iter_next(&iter, LZMA_INDEX_ITER_ANY));
+	assert_uint_eq(iter.stream.number, 1);
+	assert_false(lzma_index_iter_next(&iter, LZMA_INDEX_ITER_ANY));
+	assert_uint_eq(iter.stream.number, 2);
+	assert_uint_eq(iter.stream.block_count, 0);
+
+	assert_lzma_ret(lzma_index_append(idx, NULL, 20, 77), LZMA_OK);
+	assert_false(lzma_index_iter_next(&iter, LZMA_INDEX_ITER_BLOCK));
+	assert_uint_eq(iter.stream.number, 2);
+	assert_uint_eq(iter.block.number_in_stream, 1);
+	assert_uint_eq(iter.block.number_in_file, 2);
+	assert_uint_eq(iter.block.uncompressed_size, 77);
+	assert_true(lzma_index_iter_next(&iter, LZMA_INDEX_ITER_ANY));
+
+	lzma_index_end(idx, NULL);
+}
+
+
 extern int
 main(int argc, char **argv)
 {
@@ -1993,6 +2090,7 @@ main(int argc, char **argv)
 	tuktest_run(test_lzma_index_buffer_decode);
 	tuktest_run(test_decode_empty_and_append);
 	tuktest_run(test_huge_number_of_records);
+	tuktest_run(test_iter_append_after_empty_stream);
 	lzma_index_end(decode_test_index, NULL);
 	return tuktest_end();
 }

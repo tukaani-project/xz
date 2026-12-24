@@ -1095,6 +1095,7 @@ enum {
 	ITER_METHOD_NORMAL,
 	ITER_METHOD_NEXT,
 	ITER_METHOD_LEFTMOST,
+	ITER_METHOD_EMPTY,
 };
 
 
@@ -1110,9 +1111,12 @@ iter_set_info(lzma_index_iter *iter)
 	// group in the index, because that may be reallocated by
 	// lzma_index_cat().
 	if (group == NULL) {
-		// There are no groups.
+		// There are no groups. Use ITER_METHOD_EMPTY instead of
+		// ITER_METHOD_LEFTMOST so that if Blocks are later appended
+		// to this Stream, lzma_index_iter_next() won't think that
+		// the first Block has already been visited.
 		assert(stream->groups.root == NULL);
-		iter->internal[ITER_METHOD].s = ITER_METHOD_LEFTMOST;
+		iter->internal[ITER_METHOD].s = ITER_METHOD_EMPTY;
 
 	} else if (i->streams.rightmost != &stream->node
 			|| stream->groups.rightmost != &group->node) {
@@ -1242,7 +1246,7 @@ lzma_index_iter_next(lzma_index_iter *iter, lzma_index_iter_mode mode)
 	// so that the rest of the this function thinks that this Stream
 	// has no groups and will thus go to the next Stream.
 	if (mode != LZMA_INDEX_ITER_STREAM) {
-		// Get the pointer to the current group. See iter_set_inf()
+		// Get the pointer to the current group. See iter_set_info()
 		// for explanation.
 		switch (iter->internal[ITER_METHOD].s) {
 		case ITER_METHOD_NORMAL:
@@ -1256,6 +1260,18 @@ lzma_index_iter_next(lzma_index_iter *iter, lzma_index_iter_mode mode)
 		case ITER_METHOD_LEFTMOST:
 			group = (const index_group *)(
 					stream->groups.leftmost);
+			break;
+
+		case ITER_METHOD_EMPTY:
+			// The Stream had no Blocks when it was visited.
+			// If Blocks have been appended to it since then,
+			// the next Block is the first Record of this Stream.
+			group = (const index_group *)(
+					stream->groups.leftmost);
+			if (group != NULL) {
+				record = 0;
+				goto check_nonempty;
+			}
 			break;
 		}
 	}
@@ -1310,6 +1326,7 @@ again:
 		}
 	}
 
+check_nonempty:
 	if (mode == LZMA_INDEX_ITER_NONEMPTY_BLOCK) {
 		// We need to look for the next Block again if this Block
 		// is empty.

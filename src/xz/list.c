@@ -472,14 +472,16 @@ parse_block_header(file_pair *pair, const lzma_index_iter *iter,
 		goto data_error;
 
 	// Decode the Block Header.
-	switch (lzma_block_header_decode(&block, NULL, buf.u8)) {
+	const lzma_ret ret = lzma_block_header_decode(&block, NULL, buf.u8);
+	switch (ret) {
 	case LZMA_OK:
 		break;
 
 	case LZMA_OPTIONS_ERROR:
+	case LZMA_MEM_ERROR:
 		message_error(_("%s: %s"),
 				tuklib_mask_nonprint(pair->src_name),
-				message_strm(LZMA_OPTIONS_ERROR));
+				message_strm(ret));
 		return true;
 
 	case LZMA_DATA_ERROR:
@@ -541,8 +543,19 @@ parse_block_header(file_pair *pair, const lzma_index_iter *iter,
 	bhi->compressed_size = block.compressed_size;
 
 	// Calculate the decoder memory usage and update the maximum
-	// memory usage of this Block.
+	// memory usage of this Block. lzma_raw_decoder_memusage() also
+	// validates the filter chain as a whole (lzma_block_header_decode()
+	// only decodes individual Filter Flags), returning UINT64_MAX if
+	// the filter chain is invalid or unsupported.
 	bhi->memusage = lzma_raw_decoder_memusage(filters);
+	if (bhi->memusage == UINT64_MAX) {
+		lzma_filters_free(filters, NULL);
+		message_error(_("%s: %s"),
+				tuklib_mask_nonprint(pair->src_name),
+				message_strm(LZMA_OPTIONS_ERROR));
+		return true;
+	}
+
 	if (xfi->memusage_max < bhi->memusage)
 		xfi->memusage_max = bhi->memusage;
 
@@ -668,8 +681,10 @@ parse_details(file_pair *pair, const lzma_index_iter *iter,
 	if (parse_block_header(pair, iter, bhi, xfi))
 		return true;
 
-	if (parse_check_value(pair, iter))
+	if (parse_check_value(pair, iter)) {
+		block_header_info_end(bhi);
 		return true;
+	}
 
 	return false;
 }

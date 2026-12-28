@@ -72,10 +72,78 @@ test_preset_dict(void)
 }
 
 
+#ifdef HAVE_DECODER_LZMA1
+// A custom allocator isn't required to return zeroed memory.
+static void *
+nonzeroed_alloc(void *opaque, size_t nmemb, size_t size)
+{
+	(void)opaque;
+
+	void *ptr = malloc(nmemb * size);
+	if (ptr != NULL)
+		memset(ptr, 0xFF, nmemb * size);
+
+	return ptr;
+}
+
+
+static void
+nonzeroed_free(void *opaque, void *ptr)
+{
+	(void)opaque;
+	free(ptr);
+	return;
+}
+
+
+static const lzma_allocator nonzeroed_allocator = {
+	&nonzeroed_alloc, &nonzeroed_free, NULL
+};
+#endif
+
+
+// lzma_properties_decode() is used with LZMA_FILTER_LZMA1EXT too but Filter
+// Properties cannot tell the uncompressed size. The members that only
+// LZMA_FILTER_LZMA1EXT reads have to be initialized to mean an unknown size,
+// that is, the behavior has to match LZMA_FILTER_LZMA1.
+static void
+test_lzma1ext_props_decode(void)
+{
+#ifndef HAVE_DECODER_LZMA1
+	assert_skip("LZMA1 decoder support disabled");
+#else
+	// lc = 3, lp = 0, pb = 2, and dictionary size of 1 MiB.
+	static const uint8_t props[5] = { 0x5D, 0x00, 0x00, 0x10, 0x00 };
+
+	lzma_filter filters[2] = {
+		{ .id = LZMA_FILTER_LZMA1EXT, .options = NULL },
+		{ .id = LZMA_VLI_UNKNOWN, .options = NULL },
+	};
+
+	assert_lzma_ret(lzma_properties_decode(&filters[0],
+			&nonzeroed_allocator, props, sizeof(props)), LZMA_OK);
+
+	const lzma_options_lzma *opt = filters[0].options;
+	assert_uint_eq(opt->ext_flags, 0);
+	assert_uint_eq(opt->ext_size_low, UINT32_MAX);
+	assert_uint_eq(opt->ext_size_high, UINT32_MAX);
+
+	// With uninitialized ext_flags this can fail with
+	// LZMA_OPTIONS_ERROR.
+	lzma_stream strm = LZMA_STREAM_INIT;
+	assert_lzma_ret(lzma_raw_decoder(&strm, filters), LZMA_OK);
+	lzma_end(&strm);
+
+	lzma_filters_free(filters, &nonzeroed_allocator);
+#endif
+}
+
+
 extern int
 main(int argc, char **argv)
 {
 	tuktest_start(argc, argv);
 	tuktest_run(test_preset_dict);
+	tuktest_run(test_lzma1ext_props_decode);
 	return tuktest_end();
 }

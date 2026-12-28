@@ -1254,6 +1254,16 @@ lzma_lzma_props_decode(void **options, const lzma_allocator *allocator,
 	opt->preset_dict = NULL;
 	opt->preset_dict_size = 0;
 
+	// These are used only with LZMA_FILTER_LZMA1EXT which shares this
+	// function via filter_decoder.c. Filter Properties cannot tell the
+	// uncompressed size, so use the special value for unknown size.
+	// Then the end of payload marker is required, that is, the behavior
+	// matches LZMA_FILTER_LZMA1. Note that zeroing these members would
+	// instead mean uncompressed size 0 and no end of payload marker.
+	opt->ext_flags = 0;
+	opt->ext_size_low = UINT32_MAX;
+	opt->ext_size_high = UINT32_MAX;
+
 	*options = opt;
 
 	return LZMA_OK;

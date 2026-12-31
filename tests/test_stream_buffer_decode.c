@@ -94,6 +94,22 @@ test_buf_error(void)
 
 
 static void
+test_null_memlimit(void)
+{
+	// A NULL memlimit must be rejected with LZMA_PROG_ERROR like the
+	// other NULL pointer arguments, not dereferenced.
+	size_t in_pos = 0;
+	size_t out_pos = 0;
+	uint8_t out[UNCOMP_SIZE];
+
+	assert_lzma_ret(lzma_stream_buffer_decode(
+			NULL, 0, NULL,
+			xz_data, &in_pos, xz_data_size,
+			out, &out_pos, sizeof(out)), LZMA_PROG_ERROR);
+}
+
+
+static void
 test_easy_encoder_memusage(void)
 {
 #ifndef HAVE_DECODERS
@@ -121,6 +137,7 @@ main(int argc, char **argv)
 	tuktest_run(test_success);
 	tuktest_run(test_data_error);
 	tuktest_run(test_buf_error);
+	tuktest_run(test_null_memlimit);
 	tuktest_run(test_easy_encoder_memusage);
 
 	return tuktest_end();

@@ -19,7 +19,8 @@ lzma_stream_buffer_decode(uint64_t *memlimit, uint32_t flags,
 		uint8_t *out, size_t *out_pos, size_t out_size)
 {
 	// Sanity checks
-	if (in_pos == NULL || (in == NULL && *in_pos != in_size)
+	if (memlimit == NULL
+			|| in_pos == NULL || (in == NULL && *in_pos != in_size)
 			|| *in_pos > in_size || out_pos == NULL
 			|| (out == NULL && *out_pos != out_size)
 			|| *out_pos > out_size)
